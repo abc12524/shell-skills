@@ -5,7 +5,9 @@
 #   action = forums（默认）| threads（fid 必填，可选 page/type）| posts（tid 必填，可选 page/last）
 #          | login（username/password，缺省用 S1_USERNAME/S1_PASSWORD）| reply（tid/message，需登录）
 #   输出 Markdown 文本（result.text）
-#   配置: S1_USERNAME/S1_PASSWORD/S1_HOST/S1_COOKIE_FILE；常用 fid: 外野=157 动漫=6 数码=51
+#   配置: S1_USERNAME/S1_PASSWORD/S1_HOST/S1_COOKIE_FILE；常用 fid: 归墟=157 游戏=4 动漫=6 数码=51
+#   注意: 站点有阿里云 WAF 滑块验证，被拦返回 waf_blocked —— 需浏览器过一次，
+#         把 acw_sc__v3 等 cookie 写进 S1_COOKIE_FILE（默认 ~/.s1_cookies.json）
 #   示例: {"action":"posts","tid":"1234567","last":3}
 """Stage1st（S1）论坛浏览 skill。"""
 import json
@@ -57,6 +59,23 @@ def _as_int(value, default):
 
 class S1Error(Exception):
     """API 返回错误或登录失败。"""
+
+
+class S1WafBlocked(S1Error):
+    """被阿里云 WAF 拦截（滑块验证），不是接口问题。"""
+
+
+WAF_MARKERS = ("aliyunCaptcha", "acw_sc__v2", "滑动验证", "验证您是真人")
+
+
+def _json_or_raise(resp):
+    """解析 JSON；若返回的是 WAF 挑战页则抛 S1WafBlocked。"""
+    if "security" in (resp.headers.get("X-Tengine-Error") or ""):
+        raise S1WafBlocked("被阿里云 WAF 拦截（滑块验证）")
+    body = resp.text
+    if any(m in body[:5000] for m in WAF_MARKERS):
+        raise S1WafBlocked("被阿里云 WAF 拦截（滑块验证）")
+    return _parse_json(body)
 
 
 @dataclass
@@ -171,7 +190,7 @@ class S1Client:
         resp = self._thread_session().get(f"{self.api_url}/index.php", params=params,
                                           timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
-        return _parse_json(resp.text).get("Variables", {})
+        return _json_or_raise(resp).get("Variables", {})
 
     def _thread_session(self):
         """每线程独立 Session（requests.Session 并发不安全），共享同一份 Cookie。"""
@@ -186,11 +205,12 @@ class S1Client:
     # ── 登录 / 回复 ──
     def login(self, username, password):
         self._rate_limit()
-        url = f"{self.api_url}/index.php?module=login&loginsubmit=yes&loginfield=auto&cookietime=2592000"
+        url = (f"{self.api_url}/index.php?module=login&version=4&loginsubmit=yes"
+               f"&loginfield=auto&cookietime=2592000")
         resp = self.session.post(url, data={"username": username, "password": password},
                                  timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
-        body = _parse_json(resp.text)
+        body = _json_or_raise(resp)
         if body.get("error"):
             raise S1Error(f"登录失败: {body['error']}")
         variables = body.get("Variables", {})
@@ -208,10 +228,10 @@ class S1Client:
     def _refresh_formhash(self):
         try:
             self._rate_limit()
-            resp = self.session.get(f"{self.api_url}/index.php?module=toplist",
+            resp = self.session.get(f"{self.api_url}/index.php?module=toplist&version=4",
                                     timeout=REQUEST_TIMEOUT)
             resp.raise_for_status()
-            formhash = _parse_json(resp.text).get("Variables", {}).get("formhash")
+            formhash = _json_or_raise(resp).get("Variables", {}).get("formhash")
             if formhash:
                 self._formhash = formhash
         except Exception:
@@ -221,11 +241,11 @@ class S1Client:
         if not self._logged_in or not self._formhash:
             raise S1Error("回复需要先登录")
         self._rate_limit()
-        url = f"{self.api_url}/index.php?module=sendreply&replysubmit=yes"
+        url = f"{self.api_url}/index.php?module=sendreply&version=4&replysubmit=yes"
         resp = self.session.post(url, data={"formhash": self._formhash, "tid": tid, "message": message},
                                  timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
-        body = _parse_json(resp.text)
+        body = _json_or_raise(resp)
         if body.get("error"):
             raise S1Error(f"回复失败: {body['error']}")
         return body
@@ -233,10 +253,10 @@ class S1Client:
     # ── 版块 ──
     def get_forum_groups(self):
         self._rate_limit()
-        resp = self.session.get(f"{self.api_url}/index.php?module=forumindex",
+        resp = self.session.get(f"{self.api_url}/index.php?module=forumindex&version=4",
                                 timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
-        variables = _parse_json(resp.text).get("Variables", {})
+        variables = _json_or_raise(resp).get("Variables", {})
         cat_list = variables.get("catlist", []) or []
         forums_by_id = {
             f["fid"]: Forum(fid=f["fid"], name=f.get("name", ""),
@@ -496,6 +516,10 @@ def run(arguments):
             return _do_reply(client, a)
         return error(f"未知 action '{action}'，可用: forums / threads / posts / login / reply",
                      code="unknown_action")
+    except S1WafBlocked as e:
+        return error(f"{e}；请用浏览器过一次滑块，把 cookie 存到 "
+                     f"{os.environ.get('S1_COOKIE_FILE') or DEFAULT_COOKIE_FILE} 后重试",
+                     code="waf_blocked")
     except S1Error as e:
         return error(str(e), code="s1_error")
     except requests.exceptions.RequestException as e:
