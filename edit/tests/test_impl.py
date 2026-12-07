@@ -40,6 +40,36 @@ class ScriptEditorTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertIn("class A", result["result"]["result"])
 
+    def test_relative_path_uses_base_dir_and_returns_absolute_path(self):
+        path = self._write("sub/a.py", "def f():\n    return 1\n")
+        result = script_editor(action="read", path="sub/a.py", base_dir=self.tmp.name)
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(result["result"]["path"], os.path.abspath(path))
+
+        created = script_editor(action="create", path="sub/new.py", base_dir=self.tmp.name,
+                                new_code="x = 1\n")
+        self.assertEqual(created["status"], "ok", created)
+        new_path = os.path.join(self.tmp.name, "sub", "new.py")
+        self.assertEqual(created["result"]["path"], os.path.abspath(new_path))
+
+        renamed = script_editor(action="patch", files=[{
+            "path": "sub/new.py",
+            "edits": [{"old_code": "x = 1", "new_code": "x = 2"}],
+            "rename_to": "sub/renamed.py",
+        }], base_dir=self.tmp.name)
+        self.assertEqual(renamed["status"], "ok", renamed)
+        renamed_path = os.path.join(self.tmp.name, "sub", "renamed.py")
+        row = renamed["result"]["files"][0]
+        self.assertEqual(row["path"], os.path.abspath(new_path))
+        self.assertEqual(row["renamed_to_path"], os.path.abspath(renamed_path))
+        self.assertEqual(self._read(renamed_path), "x = 2\n")
+
+    def test_cwd_alias_resolves_relative_path(self):
+        path = self._write("sub/b.py", "y = 1\n")
+        result = run({"action": "read", "path": "sub/b.py", "cwd": self.tmp.name})
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(result["result"]["path"], os.path.abspath(path))
+
     def test_stale_sha_rejected(self):
         path = self._write("a.py", "x = 1\n")
         first = script_editor(action="read", file_path=path)["result"]["file_id"]

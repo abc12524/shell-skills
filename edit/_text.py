@@ -297,6 +297,17 @@ DIFF_LIMIT = 120          # 超过此行数的 diff 折叠为 hunk 索引
 DIFF_HUNKS = 20           # 折叠模式下最多列出的 hunk 数
 
 
+def resolve_path(file_path: str, base_dir: str = None) -> str:
+    """解析本地路径：展开 `~`，相对路径锚定到 base_dir（缺省进程当前目录）。"""
+    if not file_path:
+        return file_path
+    expanded = os.path.expanduser(str(file_path))
+    if os.path.isabs(expanded):
+        return os.path.normpath(expanded)
+    base = os.path.expanduser(str(base_dir)) if base_dir else os.getcwd()
+    return os.path.normpath(os.path.join(os.path.abspath(base), expanded))
+
+
 def _short_path(path: str, cwd: str = None) -> str:
     """展示用路径：优先相对当前目录并保留层级，不在当前目录下才退回 basename。"""
     if not path:

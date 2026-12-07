@@ -11,6 +11,7 @@
 #   多文件: edit + files=[{path,edits,rename_to}]；重命名: edit + symbol + new_name
 #   默认行为: 编码/换行/缩进/空行自动处理；写前语法校验 auto；diff 自动折叠；行号前缀自动剥离
 #   一致性: read 返回 file_id，写动作传 expected_sha256 可拒绝过期编辑
+#   路径: 相对路径用 base_dir（别名 cwd）锚定；响应 path 始终为解析后的绝对路径
 #   可选: with_calls、replace_all、dry_run、position、block、validate、rename_to
 #   例: {"action":"edit","path":"a.py","symbol":"parse","new_code":"..."}
 from ._script_impl import script_editor
@@ -22,10 +23,10 @@ except ImportError:  # shell-tool：使用 core.tools.envelope
 
 # 模型可见的核心参数；旧名与高级覆盖放在 _ALIAS_ARGS，仍接受但不进错误提示
 _CORE_ARGS = (
-    "action", "path", "language", "symbol", "pattern", "start_line", "end_line",
-    "old_code", "new_code", "replace_all", "dry_run", "position", "with_calls",
-    "edits", "files", "rename_to", "new_name", "expected_sha256", "validate", "block",
-    "force",
+    "action", "path", "base_dir", "cwd", "language", "symbol", "pattern",
+    "start_line", "end_line", "old_code", "new_code", "replace_all", "dry_run",
+    "position", "with_calls", "edits", "files", "rename_to", "new_name",
+    "expected_sha256", "validate", "block", "force",
 )
 _ALIAS_ARGS = (
     "file_path", "url", "content", "code", "replacements", "limit", "diff_context",
@@ -58,6 +59,7 @@ def run(arguments):
     edits = a.get("edits")
     if edits is None:
         edits = a.get("replacements")        # replacements 是 edits 的别名
+    base_dir = a.get("base_dir") or a.get("cwd")   # cwd 是 base_dir 的别名
     return script_editor(
         action=a.get("action", ""),
         path=path,
@@ -88,4 +90,5 @@ def run(arguments):
         block=a.get("block", False),
         force=a.get("force", False),
         strip_prefixes=a.get("strip_prefixes", True),
+        base_dir=base_dir,
     )

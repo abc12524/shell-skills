@@ -531,7 +531,8 @@ def _finish(file_path, encoding, newline, action, count, count_key, new_src,
     - on：编辑后不可解析一律拒绝。
     - off：跳过。
     """
-    payload = {"action": action, "file": _short_path(file_path), count_key: count}
+    payload = {"action": action, "file": _short_path(file_path),
+               "path": os.path.abspath(file_path), count_key: count}
     mode = _validate_mode(validate)
     verified = True
     if before is not None and mode != "off" and language:
@@ -578,6 +579,7 @@ def _create_file(file_path, new_code, dry_run=False):
     parent = os.path.dirname(os.path.abspath(file_path))
     need_dir = bool(parent) and not os.path.isdir(parent)
     payload = {"action": "create", "file": _short_path(file_path),
+               "path": os.path.abspath(file_path),
                "lines": len(text.splitlines()), "bytes": len(text.encode("utf-8"))}
     if dry_run:
         payload["dry_run"] = True
@@ -601,6 +603,7 @@ def _delete_file(file_path, before, dry_run=False, diff_context=None):
     if link_err:
         return error(link_err, code="is_symlink")
     payload = {"action": "delete", "file": _short_path(file_path),
+               "path": os.path.abspath(file_path),
                "deleted_file": True, "lines": [len(before.splitlines()), 0]}
     text, truncated, _ = _make_diff(before, "", diff_context)
     payload["diff"] = text

@@ -29,7 +29,7 @@ from ._text import (  # noqa: F401
     DEFAULT_LIMIT, DEFAULT_MAX_BYTES, DIFF_HUNKS, DIFF_LIMIT, _EXT_LANG, _as_int, _decode_bytes,
     _detect_newline, _join_lines, _looks_binary, _make_diff, _new_lines, _num_width, _numbered,
     _short_path, _split_lines, _symlink_guard, fetch_url, file_identity, file_sha256,
-    infer_language, read_file, read_file_head, write_file,
+    infer_language, read_file, read_file_head, resolve_path, write_file,
 )
 from ._symbols import (  # noqa: F401
     MAX_CANDIDATES, MAX_SYMBOLS, PARSERS, BraceParser, CSharpParser, CppParser, GoParser,
@@ -241,7 +241,7 @@ def _apply_replacements(code, items, unit, deadline=None, registers=None):
     return cur, rows, None, None
 
 
-def _norm_patch(file_path, files, edits, rename_to, default_all):
+def _norm_patch(file_path, files, edits, rename_to, default_all, base_dir=None):
     """patch 参数归一，返回 (items, err)；items 每项含 file_path/edits/rename_to。"""
     if files is not None:
         if file_path or edits is not None or rename_to:
@@ -260,8 +260,9 @@ def _norm_patch(file_path, files, edits, rename_to, default_all):
             its, err = _norm_replacements(item.get("edits"), default_all)
             if err:
                 return None, f"第 {i} 个文件: {err}"
-            items.append({"file_path": path, "edits": its,
-                          "rename_to": item.get("rename_to"),
+            target = item.get("rename_to")
+            items.append({"file_path": resolve_path(path, base_dir), "edits": its,
+                          "rename_to": resolve_path(target, base_dir) if target else None,
                           "expected_sha256": item.get("expected_sha256")})
         return items, None
     if not file_path:
@@ -269,7 +270,8 @@ def _norm_patch(file_path, files, edits, rename_to, default_all):
     its, err = _norm_replacements(edits, default_all)
     if err:
         return None, err
-    return [{"file_path": file_path, "edits": its, "rename_to": rename_to,
+    return [{"file_path": resolve_path(file_path, base_dir), "edits": its,
+             "rename_to": resolve_path(rename_to, base_dir) if rename_to else None,
              "expected_sha256": None}], None
 
 
@@ -316,7 +318,8 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
                   expected_sha256: str = None, validate=None, deadline_ms: int = 30000,
                   encoding: str = None, files=None, rename_to: str = None,
                   new_name: str = None, edits=None, block: bool = False,
-                  force: bool = False, strip_prefixes: bool = True) -> str:
+                  force: bool = False, strip_prefixes: bool = True,
+                  base_dir: str = None) -> str:
     """脚本编辑 + 结构化读取工具（对齐 OpenViking / DSH 规范信封）。
 
     数据来源：path（本地文件可写 / http(s) 只读）；file_path、url 为兼容别名。
@@ -326,6 +329,7 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
     edit + files 走多文件补丁；edit + symbol + new_name 走符号重命名。
     expected_sha256：read 返回的 file_id 可回传，文件被外部修改时拒绝写入。
     validate：auto（默认，原文件可解析才拒绝）/ on / off；deadline_ms 默认 30000ms。
+    base_dir：相对路径基准；响应中的 path 始终是解析后的绝对路径。
     """
     act = (action or "").strip().lower()
     content_given = new_code is not None       # 显式空串也算给了内容（建空文件）
@@ -358,6 +362,8 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
             url = path
         else:
             file_path = path
+    if file_path:
+        file_path = resolve_path(file_path, base_dir)
 
     if act not in ("read", "outline", "add", "edit", "delete", "create", "patch",
                    "rename_symbol"):
@@ -387,6 +393,7 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
     src = {}
     if file_path:
         src["file"] = _short_path(file_path)
+        src["path"] = os.path.abspath(file_path)
     elif url:
         src["url"] = url
     elif act != "patch":
@@ -421,7 +428,7 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
         return _run_patch(files, file_path, edits, rename_to, replace_all,
                           dry_run=dry_run, diff_context=diff_context,
                           validate_mode=validate_mode, deadline=deadline,
-                          encoding=encoding)
+                          encoding=encoding, base_dir=base_dir)
 
     if act == "rename_symbol":
         if not file_path:
@@ -798,8 +805,9 @@ def _run_rename_symbol(file_path, symbol, new_name, language, dry_run=False,
 
 
 def _run_patch(files, file_path, edits, rename_to, default_all, dry_run=False,
-               diff_context=None, validate_mode="auto", deadline=None, encoding=None):
-    items, err = _norm_patch(file_path, files, edits, rename_to, default_all)
+               diff_context=None, validate_mode="auto", deadline=None, encoding=None,
+               base_dir=None):
+    items, err = _norm_patch(file_path, files, edits, rename_to, default_all, base_dir=base_dir)
     if err:
         return error(err, code="invalid_argument")
     staged = []
@@ -847,12 +855,14 @@ def _run_patch(files, file_path, edits, rename_to, default_all, dry_run=False,
 
     report = []
     for st in staged:
-        row = {"file": _short_path(st["path"]), "replaced": st["replaced"], "diff": st["diff"],
+        row = {"file": _short_path(st["path"]), "path": st["path"],
+               "replaced": st["replaced"], "diff": st["diff"],
                "edit_rows": st["rows"]}
         if st["truncated"]:
             row["diff_truncated"] = True
         if st["target"]:
             row["renamed_to"] = _short_path(st["target"])
+            row["renamed_to_path"] = st["target"]
         report.append(row)
 
     if dry_run:
