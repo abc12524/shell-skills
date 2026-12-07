@@ -375,16 +375,6 @@
       "config": []
     },
     {
-      "name": "wait",
-      "description": "等待指定秒数（阻塞），最长 10 分钟（600 秒）",
-      "platform": ["linux", "windows", "android", "ios"],
-      "path": "wait",
-      "entry": "skill.py",
-      "version": "1.0.0",
-      "requires": [],
-      "config": []
-    },
-    {
       "name": "weather",
       "description": "wttr.in 天气查询（默认武汉）：Markdown 日报 / 一行摘要 / 结构化 JSON，可落盘",
       "platform": ["linux", "windows", "android", "ios"],
