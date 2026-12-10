@@ -629,7 +629,10 @@ def _do_call(client, a):
     data = a.get("data")
     if data is None:
         reserved = {"action", "url", "token", "timeout", "domain", "service", "detail"}
-        data = {k: v for k, v in a.items() if k not in reserved and v is not None}
+        # 宿主可能注入 `_ctx` 等 `_` 前缀的保留参数，不能当作 service data 发给 HA
+        # （HA 对 data 做 schema 校验，多一个键直接 400 extra keys not allowed）。
+        data = {k: v for k, v in a.items()
+                if k not in reserved and not k.startswith("_") and v is not None}
     if not isinstance(data, dict):
         return error("arguments.data 必须是对象", code="bad_request")
 
