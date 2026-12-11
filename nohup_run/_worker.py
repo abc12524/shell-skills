@@ -26,6 +26,7 @@ import json
 import os
 import signal
 import subprocess
+import re
 import sys
 import time
 import traceback
@@ -33,7 +34,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _plat  # noqa: E402 —— 同目录平台层
 
-STATE = {"job_dir": None, "status": {}, "done": False}
+STATE = {"job_dir": None, "status": {}, "done": False, "meta": {}}
 
 
 # ------------------------------------------------------------------ 小工具 ---
@@ -84,6 +85,152 @@ def finalize(state, exit_code=None, error=None, timed_out=False, note=None):
         write_json(os.path.join(STATE["job_dir"], "status.json"), st)
     except OSError:
         pass
+    emit_event()
+
+
+def _dur(seconds):
+    """秒 → 人类可读（与 skill.py 的 _dur 同款，两处格式必须一致）。"""
+    try:
+        sec = max(0.0, float(seconds))
+    except (TypeError, ValueError):
+        return "?"
+    if sec < 60:
+        return "%.1fs" % sec
+    minutes, s = divmod(int(round(sec)), 60)
+    if minutes < 60:
+        return "%dm%02ds" % (minutes, s)
+    hours, m = divmod(minutes, 60)
+    return "%dh%02dm" % (hours, m)
+
+
+def _tail(path, chars):
+    """读日志尾部 chars 个字符。按字节 seek，不把整份日志读进内存（可能是 GB 级）。"""
+    if chars <= 0:
+        return ""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return ""
+    if size <= 0:
+        return ""
+    keep = min(size, chars * 4)          # UTF-8 最多 4 字节/字符，留够余量
+    try:
+        with open(path, "rb") as f:
+            if keep < size:
+                f.seek(size - keep)
+            raw = f.read()
+    except OSError:
+        return ""
+    text = _plat.decode(raw)
+    if keep < size:
+        # 从字节中间切会砍掉半个字符，去掉首行残片
+        nl = text.find("\n")
+        if nl >= 0:
+            text = text[nl + 1:]
+    return text[-chars:]
+
+
+DEFAULT_NOTIFY = "{state}（exit={exit_code}，耗时 {elapsed}）"
+
+
+def render_message(meta, st, job_dir):
+    """渲染「完成后注入给模型的那段话」。
+
+    默认：状态 + 退出码 + 耗时 + 日志尾部。后台任务跑完，模型最需要的就是
+    「成没成、错在哪」，而不是一条「已完成」的空话——那样它还得再调一次 log。
+
+    LLM 可以在 run 时用 notify 传模板改写口径，占位符：
+        {id} {name} {state} {exit_code} {elapsed} {log} {tail}
+    模板里出现 {tail} 才读日志（避免白读一次）。不用 str.format：模板里出现
+    字面花括号（比如让模型复述 JSON）会直接抛 KeyError，逐项替换更稳。
+    """
+    tpl = str(meta.get("notify") or "").strip()
+    try:
+        tail_chars = int(meta.get("notify_tail", 1500))
+    except (TypeError, ValueError):
+        tail_chars = 1500
+
+    st = st or {}
+    exit_code = st.get("exit_code")
+    vals = {
+        "id": st.get("id") or "",
+        "name": str(meta.get("name") or ""),
+        "state": str(st.get("state") or "?"),
+        "exit_code": "" if exit_code is None else str(exit_code),
+        "elapsed": _dur((st.get("duration_ms") or 0) / 1000.0),
+        "log": os.path.join(job_dir, "output.log") if job_dir else "",
+    }
+    if st.get("timed_out"):
+        vals["state"] += "（超时）"
+    if st.get("error"):
+        vals["state"] += "：" + str(st["error"]).replace("\n", " ")[:200]
+
+    wants_tail = bool(tpl) and "{tail}" in tpl
+    if not tpl:
+        text = DEFAULT_NOTIFY
+        for k, v in vals.items():
+            text = text.replace("{%s}" % k, v)
+        tail = _tail(os.path.join(job_dir, "output.log"), tail_chars) if job_dir else ""
+        if tail.strip():
+            text += "\n日志尾部：\n" + tail.strip()
+        return text
+
+    tail = _tail(os.path.join(job_dir, "output.log"), tail_chars) if wants_tail else ""
+    vals["tail"] = tail.strip()
+    out = tpl
+    for k, v in vals.items():
+        out = out.replace("{%s}" % k, v)
+    return out
+
+
+def emit_event():
+    """落终态后往 inbox 追加一行事件，供 harness 下一轮注入给模型。
+
+    通知是尽力而为：任何失败都吞掉，绝不能因为写不进去而把任务终态搞脏。
+    没记 session（CLI / 别的 agent 直接调用）就静默跳过——没有收件人。
+    """
+    sid = str((STATE.get("meta") or {}).get("session") or "").strip()
+    if not sid:
+        return
+    st = STATE["status"]
+    job_dir = STATE["job_dir"] or ""
+    home = os.environ.get("NOHUP_RUN_HOME") or os.path.join(os.path.expanduser("~"), ".nohup_run")
+    inbox = os.path.join(home, "inbox")
+    ev = {
+        "v": 1,
+        "id": st.get("id"),
+        "name": (STATE.get("meta") or {}).get("name"),
+        "state": st.get("state"),
+        "exit_code": st.get("exit_code"),
+        "elapsed": round((st.get("duration_ms") or 0) / 1000.0, 2),
+        "timed_out": bool(st.get("timed_out")),
+        "log": os.path.join(job_dir, "output.log") if job_dir else None,
+        "ts": now(),
+    }
+    if st.get("error"):
+        ev["error"] = str(st["error"])[:300]
+    # 渲染好的注入文本。放 8k 上限：再长就不是「结果摘要」而是把日志倒进上下文了。
+    try:
+        msg = render_message(STATE.get("meta") or {}, st, job_dir)
+    except Exception:
+        msg = ""
+    if msg:
+        ev["message"] = msg[:8000]
+    # session 可能带路径分隔符之类。转写规则必须与四个 harness 的读端**逐字节一致**
+    # （notify.py / notify.c / notify.go 都是 ASCII 白名单）：写端宽一点、读端窄一点，
+    # 文件就会「明明写进去了却读不出来」，是最难查的一类错。
+    safe = re.sub(r"[^0-9A-Za-z_.-]", "_", sid)[:100] or "_default"
+    try:
+        os.makedirs(inbox, mode=0o700, exist_ok=True)
+        line = (json.dumps(ev, ensure_ascii=False) + "\n").encode("utf-8")
+        fd = os.open(os.path.join(inbox, safe + ".jsonl"),
+                     os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, line)      # 单行 < PIPE_BUF，O_APPEND 下并发追加不会撕裂
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
 
 
 def on_signal(signum, _frame):
@@ -118,6 +265,7 @@ def main(argv):
     with open(os.path.join(job_dir, "meta.json"), encoding="utf-8") as f:
         meta = json.load(f)
 
+    STATE["meta"] = meta
     job_id = str(meta.get("id") or os.path.basename(job_dir))
     started = now()
     STATE["status"] = {

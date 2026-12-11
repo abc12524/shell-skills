@@ -3,14 +3,13 @@
 # status: enable
 # usage:
 #   arguments.action = run | list | status | log | wait | kill | clean
-#   run: command（必填）+ 可选 cwd（默认 $HOME，不是进程 cwd）/ name / timeout（秒，0=不限）/ env / shell
-#        shell 仅 Windows 生效：powershell（默认，有 pwsh 用 pwsh）| cmd | 其它值当可执行文件
+#   run: command（必填）+ 可选 cwd（默认 $HOME）/ name / timeout（秒，0=不限）/ env / shell
+#        回注：notify（模板，占位 {id} {name} {state} {exit_code} {elapsed} {log} {tail}）+ notify_tail（字符数，默认 1500，0=不带）
+#        shell 仅 Windows：powershell（默认，有 pwsh 用 pwsh）| cmd | 其它值当可执行文件
 #   status|log|wait|kill: id = 完整 id 或 前缀 / 后缀 / 片段 / name / last；status 可加 log=true；wait 上限 60s（超时不杀任务）
 #   list: 可选 state=running|finished|failed|all（默认 all）、limit（默认 20）
 #   clean: 可选 older_than（小时，默认 24）、min_age（秒，默认 600，更近的不删除非 confirm）/ id、dry_run、confirm
-#   示例: {"action":"run","command":"make -j8 2>&1","cwd":"/data/app","timeout":1800,"name":"build"}
-#         {"action":"run","command":"npm ci 2>&1","cwd":"D:/app","name":"npm"}   # Windows 默认走 powershell
-#         {"action":"status","id":"build","log":true} / {"action":"log","id":"fc90"}
+#   示例: {"action":"run","command":"make -j8 2>&1","name":"build","notify":"编译{state}，耗时{elapsed}"}
 #   长命令（编译 / 安装 / 下载 / 部署）一律先 run：秒回 id 不阻塞本回合，之后 list / status / wait 轮询。
 import json
 import os
@@ -35,6 +34,7 @@ ACTIVE = ("running", "pending")
 DEFAULT_LOG_CHARS = 2000
 HARD_LOG_CHARS = 200000
 MAX_WAIT = 60.0
+DEFAULT_NOTIFY_TAIL = 1500   # 完成后回注的日志尾部长（字符）
 LIST_SCAN = 200
 
 
@@ -242,6 +242,19 @@ def _run(a):
     if not isinstance(env, dict):
         return error("env 必须是对象（键值对）", code="bad_request")
 
+    # 完成后回注给模型的文本。默认给「状态 + 退出码 + 耗时 + 日志尾部」——后台任务
+    # 跑完，模型最需要的就是「成没成、错在哪」。LLM 想换成自己的口径就传 notify 模板，
+    # 占位符见 _worker.render_message；模板在执行器侧渲染（它才读得到日志尾部）。
+    notify = a.get("notify")
+    if notify is not None and not isinstance(notify, str):
+        return error("notify 必须是字符串模板", code="bad_request")
+    notify = (notify or "").strip()[:2000] or None
+    try:
+        notify_tail = int(a.get("notify_tail", DEFAULT_NOTIFY_TAIL))
+    except (TypeError, ValueError):
+        return error("notify_tail 必须是整数（字符数，0 = 不带日志尾部）", code="bad_request")
+    notify_tail = max(0, min(notify_tail, 20000))
+
     python = _plat.python_exe()
     if not python:
         return error("找不到可用的 python3 解释器（可用 NOHUP_RUN_PYTHON 指定）", code="not_found")
@@ -254,6 +267,11 @@ def _run(a):
 
     created = _now()
     shell = str(a.get("shell") or "").strip() or None
+    # 会话归属：harness 会以保留参数 `_ctx` 注入。有它就记下来，_worker 落终态时
+    # 往 inbox/<session>.jsonl 追加一行，harness 下一轮取出来注入给模型。
+    # 没有（CLI 直接调、别的 agent 调）就照旧静默跑，不影响任何既有行为。
+    ctx = a.get("_ctx")
+    session = str((ctx or {}).get("session_id") or "") if isinstance(ctx, dict) else ""
     meta = {
         "id": job_id,
         "command": command,
@@ -266,6 +284,12 @@ def _run(a):
         "created_at_iso": _iso(created),
         "platform": _plat.PLATFORM,
     }
+    if session:
+        meta["session"] = session
+    if notify:
+        meta["notify"] = notify
+    # notify_tail 独立生效：不传模板也能只要状态不要日志（notify_tail=0）
+    meta["notify_tail"] = notify_tail
     _write_json(os.path.join(job_dir, "meta.json"), meta)
 
     worker_log = os.path.join(job_dir, "worker.log")
