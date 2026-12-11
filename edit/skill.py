@@ -37,8 +37,7 @@ _ARGS = _CORE_ARGS + _ALIAS_ARGS
 
 def run(arguments):
     a = arguments or {}
-    # 下划线开头是宿主保留字段（_ctx.session_id 等），不属于模型参数，直接忽略
-    unknown = [k for k in a if k not in _ARGS and not k.startswith("_")]
+    unknown = [k for k in a if k not in _ARGS]
     if unknown:
         return error(
             "未知参数 " + "、".join(unknown) + "；核心参数: " + "、".join(_CORE_ARGS),
