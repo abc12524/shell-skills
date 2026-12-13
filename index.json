@@ -265,6 +265,16 @@
       "config": []
     },
     {
+      "name": "sculta",
+      "description": "Sculta 3D 建模说明书：Sculta-Pipe 语言参考、图元/布尔/特征/材质速查、6 个验证过的配方与排错要点（内置 sculta_README.md）",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "sculta",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
       "name": "sensor",
       "description": "原生读取 Android 传感器：默认列出传感器名，可按 key/type/wakeup 过滤或补字段，按名称读实时值（支持索引、类型号、中英文别名）",
       "platform": ["android"],
