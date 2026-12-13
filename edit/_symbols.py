@@ -8,7 +8,9 @@ render_skeleton() / validate_source()，不涉及文件 IO。
 from dataclasses import dataclass
 from dataclasses import field
 import ast
+import io
 import re
+import tokenize
 
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -34,6 +36,7 @@ class ParseResult:
     globals: List[str]
     symbols: List[SymbolRange]
     calls: Dict[str, Set[str]] = field(default_factory=dict)
+    warnings: List[str] = field(default_factory=list)
 
 
 class PythonParser:
@@ -226,6 +229,16 @@ class BraceParser:
                 i += 1
                 continue
             if quote:
+                # JS/TS 模板字符串：${...} 里是代码，必须继续参与符号扫描/重命名，
+                # 只屏蔽字面量文本；否则 `x ${f()}` 里的调用会被漏改。
+                if quote == "`" and c == "$" and nxt == "{":
+                    end = cls._find_interp_end(code, i + 2)
+                    if end is not None:
+                        out.append("$ ")
+                        out.append(cls._mask_comments_and_strings(code[i + 2:end]))
+                        out.append(" ")
+                        i = end + 1
+                        continue
                 if c == "\\":
                     out.append("  ")
                     i += 2
@@ -234,6 +247,15 @@ class BraceParser:
                     quote = None
                 out.append("\n" if c == "\n" else " ")
                 i += 1
+                continue
+            # 三引号原始字符串（Kotlin/Swift/C# `"""`、Python 风格 `'''`）：
+            # 必须先于单引号处理，否则第二、三个引号会被当成开/闭各一次，
+            # 把后面的代码整体吞进字符串。
+            if c in ('"', "'") and code.startswith(c * 3, i):
+                term = code.find(c * 3, i + 3)
+                end = n if term < 0 else term + 3
+                out.append(cls._blank(code[i:end]))
+                i = end
                 continue
             if c == "/" and nxt == "/":
                 in_line = True
@@ -245,6 +267,16 @@ class BraceParser:
                 out.append("  ")
                 i += 2
                 continue
+            # JS/TS 正则字面量：把 `/[}{()]/g` 当代码会让括号配平整个错位。
+            # 仅在表达式起始位置（= ( , : ; [ ! & | ? { } return 等之后）识别，
+            # 除法 `a / b` 不受影响。
+            if c == "/" and cls.LANG in ("javascript", "typescript"):
+                rx = cls._consume_regex(code, i)
+                if rx is not None:
+                    end, segment = rx
+                    out.append(cls._blank(segment))
+                    i = end
+                    continue
             # Rust / C++ 原始字符串：转义规则不同，必须整段吞掉
             if c in "rRbB":
                 prev = code[i - 1] if i > 0 else ""
@@ -276,6 +308,69 @@ class BraceParser:
             out.append(c)
             i += 1
         return "".join(out)
+
+    @staticmethod
+    def _find_interp_end(code: str, start: int):
+        """从 `${` 之后开始找匹配的 `}`（跳过内嵌字符串），返回下标或 None。"""
+        n = len(code)
+        depth = 1
+        j = start
+        quote = None
+        while j < n:
+            c = code[j]
+            if quote:
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == quote:
+                    quote = None
+            else:
+                if c in ('"', "'", "`"):
+                    quote = c
+                elif c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return j
+            j += 1
+        return None
+
+    @staticmethod
+    def _consume_regex(code: str, i: int):
+        """尝试消费 JS/TS 正则字面量；不是正则（除法）时返回 None。"""
+        n = len(code)
+        j = i - 1
+        while j >= 0 and code[j] in " \t":
+            j -= 1
+        if j >= 0 and code[j] not in "=(,:;[!&|?{}~+-*%<>":
+            k = j
+            while k >= 0 and (code[k].isalnum() or code[k] == "_"):
+                k -= 1
+            word = code[k + 1:j + 1]
+            if word not in ("return", "case", "typeof", "instanceof", "delete",
+                            "void", "in", "of", "yield", "await"):
+                return None
+        k = i + 1
+        in_class = False
+        while k < n:
+            ch = code[k]
+            if ch == "\n":
+                return None
+            if ch == "\\":
+                k += 2
+                continue
+            if ch == "[":
+                in_class = True
+            elif ch == "]":
+                in_class = False
+            elif ch == "/" and not in_class:
+                k += 1
+                while k < n and code[k].isalpha():
+                    k += 1
+                return k, code[i:k]
+            k += 1
+        return None
 
     @staticmethod
     def _consume_raw_string(code: str, i: int):
@@ -401,7 +496,13 @@ class BraceParser:
                 i += 1
                 continue
             i = end + 1 if has_block else i + 1
-        return ParseResult(self.LANG, len(self.lines), imports, [], symbols, calls)
+        warnings: List[str] = []
+        # 屏蔽注释/字符串/预处理器之后，花括号应当配平；不配平说明有宏、模板或
+        # 语法错误，符号边界可能被截断，明确告知而不是静默返回半截范围。
+        net = self.clean.count("{") - self.clean.count("}")
+        if net:
+            warnings.append(f"花括号未配平（差 {net} 个），符号范围可能不完整")
+        return ParseResult(self.LANG, len(self.lines), imports, [], symbols, calls, warnings)
 
     def _match_at(self, i: int, prefix: str, symbols: List[SymbolRange],
                   calls: Dict[str, Set[str]], outer_end: Optional[int] = None):
@@ -694,6 +795,42 @@ def get_parser(code: str, language: str):
         supported = ", ".join(sorted({_LANG_ALIAS.get(k, k) for k in PARSERS} - set(_LANG_ALIAS)))
         raise ValueError(f"不支持的语言 {language}（可用: {supported}）")
     return cls(code)
+
+
+def _rename_python(code: str, old: str, new: str):
+    lines = code.splitlines(keepends=True)
+
+    def offset(pos):
+        row, col = pos
+        return sum(len(line) for line in lines[:row - 1]) + col
+
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(code).readline))
+    except (tokenize.TokenError, IndentationError):
+        return None, 0
+    spans = [(offset(t.start), offset(t.end)) for t in tokens
+             if t.type == tokenize.NAME and t.string == old]
+    for start, end in reversed(spans):
+        code = code[:start] + new + code[end:]
+    return code, len(spans)
+
+
+def rename_in_source(code: str, language: str, old: str, new: str):
+    """按词边界重命名（单个文件内）；Python 用 tokenize，其余复用屏蔽文本。
+
+    返回 (new_code, count)。Python 无法 tokenize 时返回 (None, 0)。
+    """
+    if _normalize_language(language) == "python":
+        return _rename_python(code, old, new)
+    parser = get_parser(code, language)
+    clean = parser.clean
+    if len(clean) != len(code):          # 理论上等长；不等长时退回正则直接替换
+        return re.sub(r"\b" + re.escape(old) + r"\b", new, code), \
+            len(re.findall(r"\b" + re.escape(old) + r"\b", code))
+    spans = [m.span() for m in re.finditer(r"\b" + re.escape(old) + r"\b", clean)]
+    for start, end in reversed(spans):
+        code = code[:start] + new + code[end:]
+    return code, len(spans)
 
 
 def _brace_balance(clean: str) -> Tuple[bool, Optional[str]]:

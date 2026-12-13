@@ -187,11 +187,48 @@ def file_sha256(file_path: str) -> Optional[str]:
         return None
 
 
+def _file_id_len() -> int:
+    try:
+        v = int(os.environ.get("EDIT_FILE_ID_LEN", 12))
+    except (TypeError, ValueError):
+        v = 12
+    return min(max(v, 8), 64)
+
+
+FILE_ID_LEN = _file_id_len()   # 默认 12 位（48 bit），可用 EDIT_FILE_ID_LEN 调整
+
+
+def short_id(sha: Optional[str]) -> Optional[str]:
+    """把完整 sha256 截成短 file_id（移动端上下文宝贵，64 位十六进制没必要）。"""
+    return sha[:FILE_ID_LEN] if sha else sha
+
+
+def file_id(file_path: str) -> Optional[str]:
+    """返回短 file_id（12 位），用于 read 结果与 expected_sha256 回传。"""
+    return short_id(file_sha256(file_path))
+
+
+def id_matches(expected, cur_sha: Optional[str]) -> bool:
+    """校验 file_id：接受完整 sha256 或任意 >=8 位的十六进制前缀。
+
+    短 id 只做前缀比较，长度不足 8 位一律拒绝（避免 "a" 匹配一切）。
+    """
+    if not expected:
+        return True
+    if not cur_sha:
+        return False
+    want = str(expected).strip().lower()
+    if len(want) < 8:
+        return False
+    return cur_sha.lower().startswith(want[:64])
+
+
 def file_identity(file_path: str) -> dict:
-    """文件一致性标识：sha256 + size + mtime_ns，读后编辑时用来检测外部修改。"""
+    """文件一致性标识：短 file_id + size + mtime_ns，读后编辑时用来检测外部修改。"""
     try:
         stat = os.stat(file_path)
-        return {"sha256": file_sha256(file_path), "size": stat.st_size,
+        sha = file_sha256(file_path)
+        return {"sha256": sha, "file_id": short_id(sha), "size": stat.st_size,
                 "mtime_ns": getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1e9))}
     except OSError:
         return {}

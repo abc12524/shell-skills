@@ -12,12 +12,10 @@
 """
 
 from urllib.parse import urlparse
-import io
 import os
 import re
 import shutil
 import time
-import tokenize
 
 try:  # android-agent / kelivo-agent：技能目录部署了 _envelope.py
     from _envelope import ok, error
@@ -28,21 +26,23 @@ except ImportError:  # shell-tool：使用 core.tools.envelope
 from ._text import (  # noqa: F401
     DEFAULT_LIMIT, DEFAULT_MAX_BYTES, DIFF_HUNKS, DIFF_LIMIT, _EXT_LANG, _as_int, _decode_bytes,
     _detect_newline, _join_lines, _looks_binary, _make_diff, _new_lines, _num_width, _numbered,
-    _short_path, _split_lines, _symlink_guard, fetch_url, file_identity, file_sha256,
-    infer_language, read_file, read_file_head, resolve_path, write_file,
+    _short_path, _split_lines, _symlink_guard, fetch_url, file_id, file_identity, file_sha256,
+    id_matches, infer_language, read_file, read_file_head, resolve_path, write_file,
 )
 from ._symbols import (  # noqa: F401
     MAX_CANDIDATES, MAX_SYMBOLS, PARSERS, BraceParser, CSharpParser, CppParser, GoParser,
     JavaParser, JavaScriptParser, KotlinParser, ParseResult, PhpParser, PythonParser, RustParser,
     ShellParser, SwiftParser, SymbolRange, TypeScriptParser, _LANG_ALIAS, _is_plain,
     _normalize_language, build_skeleton, enclosing_block, get_parser, render_skeleton,
-    validate_source,
+    rename_in_source, validate_source,
 )
 from ._edits import (  # noqa: F401
     _DEF_LIKE_RE, _add_after, _auto_indent, _body_indent, _closest_lines, _create_file,
     _def_gap, _def_like, _delete_file, _finish, _hint_msg, _indent_unit, _insert_at_line,
     _multi_msg, _pad_blank, _prepare, _replace, _replace_lines, _tidy_seam, _validate_mode,
+    change_entry,
 )
+from . import _index
 from ._views import (  # noqa: F401
     _emit_matches, _emit_range, _emit_symbols, _parse_or_fail, _read, _resolve_symbols,
     _symbol_list,
@@ -275,38 +275,131 @@ def _norm_patch(file_path, files, edits, rename_to, default_all, base_dir=None):
              "expected_sha256": None}], None
 
 
-def _rename_python(code, old, new):
-    lines = code.splitlines(keepends=True)
-
-    def offset(pos):
-        row, col = pos
-        return sum(len(line) for line in lines[:row - 1]) + col
-
-    try:
-        tokens = list(tokenize.generate_tokens(io.StringIO(code).readline))
-    except (tokenize.TokenError, IndentationError):
-        return None, 0
-    spans = [(offset(t.start), offset(t.end)) for t in tokens
-             if t.type == tokenize.NAME and t.string == old]
-    for start, end in reversed(spans):
-        code = code[:start] + new + code[end:]
-    return code, len(spans)
-
-
 def _rename_in_source(code, language, old, new):
-    """按词边界重命名（同文件）；Python 用 tokenize，其余复用 BraceParser 的等长屏蔽文本。"""
-    if _normalize_language(language) == "python":
-        return _rename_python(code, old, new)
-    parser = get_parser(code, language)
-    clean = parser.clean
-    if len(clean) != len(code):          # 理论上等长；不等长时退回正则直接替换
-        return re.sub(r"\b" + re.escape(old) + r"\b", new, code), \
-            len(re.findall(r"\b" + re.escape(old) + r"\b", code))
-    spans = [m.span() for m in re.finditer(r"\b" + re.escape(old) + r"\b", clean)]
-    for start, end in reversed(spans):
-        code = code[:start] + new + code[end:]
-    return code, len(spans)
+    """兼容入口：实现已移到 _symbols.rename_in_source（索引层也要用）。"""
+    return rename_in_source(code, language, old, new)
 
+
+
+def _guard_root(file_path):
+    """EDIT_ROOT 约束：设置后只允许写该根目录内的文件（读不受限）。"""
+    root = os.environ.get("EDIT_ROOT")
+    if not root or not file_path:
+        return None
+    try:
+        rp = os.path.realpath(os.path.abspath(file_path))
+        rr = os.path.realpath(os.path.abspath(root))
+    except OSError:
+        return None
+    if rp == rr or rp.startswith(rr + os.sep):
+        return None
+    return f"{file_path} 不在 EDIT_ROOT={root} 允许的范围内"
+
+
+def _max_write_bytes():
+    try:
+        return max(0, int(os.environ.get("EDIT_MAX_WRITE_BYTES", 8 * 1024 * 1024)))
+    except (TypeError, ValueError):
+        return 8 * 1024 * 1024
+
+
+def _run_search(file_path, symbol, pattern, limit, deadline):
+    root, scope, err = _index.resolve_scope(file_path)
+    if err:
+        return error(err, code="not_found")
+    limit = min(max(int(limit or 50), 1), 200)
+    try:
+        res = _index.search_symbols(root, symbol=symbol, pattern=pattern,
+                                    limit=limit, scope=scope, deadline=deadline)
+    except ValueError as e:
+        return error(str(e), code="bad_pattern")
+    payload = {"action": "search", "root": _short_path(root)}
+    if scope:
+        payload["scope"] = scope
+    payload.update(res)
+    if not res["symbols"]:
+        return error(f"未找到符号 {symbol or pattern}（已索引 {res['files_indexed']} 个文件）",
+                     code="symbol_not_found", **res)
+    return ok(payload)
+
+
+def _run_references(file_path, symbol, limit, deadline):
+    if not symbol:
+        return error("references 需要提供 symbol", code="missing_argument")
+    root, scope, err = _index.resolve_scope(file_path)
+    if err:
+        return error(err, code="not_found")
+    limit = min(max(int(limit or 100), 1), 500)
+    try:
+        res = _index.find_references(root, symbol, scope=scope, limit=limit,
+                                     deadline=deadline)
+    except ValueError as e:
+        return error(str(e), code="invalid_argument")
+    payload = {"action": "references", "root": _short_path(root), "symbol": symbol}
+    if scope:
+        payload["scope"] = scope
+    payload.update(res)
+    if not res["references"]:
+        return error(f"未找到 '{symbol}' 的引用（索引 {res['files_indexed']} 个文件）",
+                     code="not_found", **res)
+    return ok(payload)
+
+
+def _run_rename_cross(dir_path, symbol, new_name, dry_run=False, diff_context=None,
+                      validate_mode="auto", deadline=None):
+    """目录级重命名：索引定位候选文件 → 全部暂存校验 → 原子写入（失败回滚）。"""
+    root, scope, err = _index.resolve_scope(dir_path)
+    if err:
+        return error(err, code="not_found")
+    root_err = _guard_root(root)
+    if root_err:
+        return error(root_err, code="outside_root")
+    try:
+        staged = _index.plan_rename(root, symbol, new_name, scope=scope, deadline=deadline)
+    except TimeoutError as e:
+        return error(str(e), code="timeout")
+    except ValueError as e:
+        return error(str(e), code="invalid_argument")
+    if not staged:
+        return error(f"未找到符号 '{symbol}'（索引 {_short_path(root)}）", code="symbol_not_found")
+
+    reports, changed = [], 0
+    for st in staged:
+        _check_deadline(deadline)
+        if validate_mode != "off":
+            ok_before, _ = validate_source(st["before"], st["lang"])
+            ok_after, verr = validate_source(st["after"], st["lang"])
+            if not ok_after and (validate_mode == "on" or ok_before):
+                return error(f"{st['rel']}: 重命名后语法校验失败 - {verr}", code="parse_failed")
+        text, truncated, _ = _make_diff(st["before"], st["after"], diff_context)
+        report = {"file": st["rel"], "renamed": st["count"], "diff": text}
+        if truncated:
+            report["diff_truncated"] = True
+        reports.append(report)
+        changed += st["count"]
+
+    payload = {"action": "rename_symbol", "root": _short_path(root), "symbol": symbol,
+               "new_name": new_name, "files_changed": len(staged), "renamed": changed,
+               "files": reports,
+               "changes": [change_entry(st["path"], st["before"], st["after"])
+                           for st in staged]}
+    if dry_run:
+        payload["dry_run"] = True
+        return ok(payload)
+
+    written = []
+    try:
+        for st in staged:
+            werr = write_file(st["path"], st["after"], st["encoding"], st["newline"])
+            if werr:
+                raise OSError(f"{st['rel']}: {werr}")
+            written.append(st)
+    except Exception as e:
+        for st in reversed(written):
+            write_file(st["path"], st["before"], st["encoding"], st["newline"])
+        return error(f"跨文件重命名失败，已回滚 - {e}", code="io_error")
+    _index.mark_dirty()
+    return ok(payload)
 
 
 def script_editor(action: str = None, path: str = None, file_path: str = None,
@@ -323,13 +416,18 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
     """脚本编辑 + 结构化读取工具（对齐 OpenViking / DSH 规范信封）。
 
     数据来源：path（本地文件可写 / http(s) 只读）；file_path、url 为兼容别名。
-    动作：read / outline / create / add / edit / delete；patch、rename_symbol 是 edit 的快捷方式。
+    动作：read / outline / search / references / create / add / edit / delete；
+    patch、rename_symbol 是 edit 的快捷方式。
 
+    search：path 为目录/文件，跨文件按 symbol/pattern 查符号（本地索引，无 LSP）。
+    references：path 为目录/文件，按 symbol 找近似引用（词法扫描，不依赖 LSP）。
     edit 的批量替换用 edits（[{"old_code":..,"new_code":..}]，按顺序执行、全成或全败）；
-    edit + files 走多文件补丁；edit + symbol + new_name 走符号重命名。
-    expected_sha256：read 返回的 file_id 可回传，文件被外部修改时拒绝写入。
+    edit + files 走多文件补丁；edit + symbol + new_name 走符号重命名
+    （path 是文件=单文件；path 是目录=跨文件重命名，全部成功或全部回滚）。
+    expected_sha256：read 返回的短 file_id（12 位）可回传，文件被外部修改时拒绝写入。
     validate：auto（默认，原文件可解析才拒绝）/ on / off；deadline_ms 默认 30000ms。
     base_dir：相对路径基准；响应中的 path 始终是解析后的绝对路径。
+    可用 EDIT_ROOT 限定可写根目录，EDIT_MAX_WRITE_BYTES 限制单文件写入体积。
     """
     act = (action or "").strip().lower()
     content_given = new_code is not None       # 显式空串也算给了内容（建空文件）
@@ -366,9 +464,9 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
         file_path = resolve_path(file_path, base_dir)
 
     if act not in ("read", "outline", "add", "edit", "delete", "create", "patch",
-                   "rename_symbol"):
-        return error(f"未知操作 '{action}'（应为 read/outline/add/edit/delete/create/patch/"
-                     f"rename_symbol）", code="unknown_action")
+                   "rename_symbol", "search", "references"):
+        return error(f"未知操作 '{action}'（应为 read/outline/search/references/add/edit/delete/"
+                     f"create/patch/rename_symbol）", code="unknown_action")
 
     # 动作合并：edit + files -> patch；edit + new_name -> rename_symbol
     if act == "edit" and files is not None:
@@ -424,6 +522,24 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
         target_err = _guard_write_target(file_path)
         if target_err:
             return error(target_err, code="looks_like_read_target")
+        root_err = _guard_root(file_path)
+        if root_err:
+            return error(root_err, code="outside_root")
+        if act != "create":
+            try:
+                size = os.path.getsize(file_path)
+            except OSError:
+                size = 0
+            cap = _max_write_bytes()
+            if cap and size > cap and not force:
+                return error(f"文件过大（{size} 字节 > EDIT_MAX_WRITE_BYTES={cap}），"
+                             f"如确需修改请传 force=true", code="file_too_large")
+    if act == "search":
+        return _run_search(file_path, symbol, pattern, limit, deadline)
+
+    if act == "references":
+        return _run_references(file_path, symbol, limit, deadline)
+
     if act == "patch":
         return _run_patch(files, file_path, edits, rename_to, replace_all,
                           dry_run=dry_run, diff_context=diff_context,
@@ -432,9 +548,13 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
 
     if act == "rename_symbol":
         if not file_path:
-            return error("rename_symbol 需要本地 file_path", code="missing_source")
+            return error("rename_symbol 需要本地 file_path（文件或目录）", code="missing_source")
         if not new_name or not re.fullmatch(r"[A-Za-z_]\w*", new_name):
             return error("new_name 需为合法标识符", code="invalid_argument")
+        if os.path.isdir(file_path):
+            return _run_rename_cross(file_path, symbol, new_name, dry_run=dry_run,
+                                     diff_context=diff_context,
+                                     validate_mode=validate_mode, deadline=deadline)
         return _run_rename_symbol(file_path, symbol, new_name, language, dry_run=dry_run,
                                   diff_context=diff_context, validate_mode=validate_mode,
                                   deadline=deadline, encoding=encoding,
@@ -477,7 +597,7 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
         writable = True
         cur_sha = file_sha256(file_path)
         if cur_sha:
-            src["file_id"] = cur_sha
+            src["file_id"] = file_id(file_path)
         if big_file:
             src["big_file"] = True
         if not language:
@@ -492,7 +612,7 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
         code = ""
 
     # 读前校验：read 拿到的 file_id 回传后，可确保中间没有被外部改过
-    if expected_sha256 and cur_sha and str(expected_sha256) != cur_sha:
+    if expected_sha256 and cur_sha and not id_matches(expected_sha256, cur_sha):
         return error("文件在读取后已被修改（sha256 不匹配），请重新 read 后再编辑",
                      code="stale_file")
 
@@ -526,8 +646,13 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
             payload.update(src)
             return ok(payload)
         try:
-            text, truncated, next_start = build_skeleton(code, language, limit, with_calls,
-                                                        _as_int(start_line))
+            parsed, perr = _parse_or_fail(code, language)
+            if perr:
+                return perr
+            if parsed is None:
+                return error("解析失败", code="parse_failed")
+            text, truncated, next_start = render_skeleton(parsed, limit, with_calls,
+                                                          _as_int(start_line))
         except SyntaxError as e:
             return error(f"解析失败 - {e}", code="parse_failed")
         except ValueError as e:
@@ -535,6 +660,8 @@ def script_editor(action: str = None, path: str = None, file_path: str = None,
         except Exception as e:
             return error(f"解析失败 - {e}", code="parse_failed")
         payload = {"action": "outline", "language": _normalize_language(language), "result": text}
+        if parsed.warnings:
+            payload["warning"] = "；".join(parsed.warnings)
         if truncated:
             payload["truncated"] = True
             payload["next"] = {"action": "outline", "start_line": next_start}
@@ -767,7 +894,7 @@ def _run_rename_symbol(file_path, symbol, new_name, language, dry_run=False,
     if io_err:
         return error(io_err, code="io_error")
     cur_sha = file_sha256(file_path)
-    if expected_sha256 and cur_sha and str(expected_sha256) != cur_sha:
+    if expected_sha256 and cur_sha and not id_matches(expected_sha256, cur_sha):
         return error("文件在读取后已被修改（sha256 不匹配），请重新 read 后再编辑",
                      code="stale_file")
     lang = language or infer_language(file_path)
@@ -822,11 +949,18 @@ def _run_patch(files, file_path, edits, rename_to, default_all, dry_run=False,
             target_err = _guard_write_target(path)
             if target_err:
                 return error(f"{path}: {target_err}", code="looks_like_read_target")
+            root_err = _guard_root(path)
+            if root_err:
+                return error(root_err, code="outside_root")
+            if item["rename_to"]:
+                t_root_err = _guard_root(item["rename_to"])
+                if t_root_err:
+                    return error(t_root_err, code="outside_root")
             code, file_encoding, newline, io_err = read_file(path, encoding=encoding)
             if io_err:
                 return error(f"{path}: {io_err}", code="io_error")
             cur_sha = file_sha256(path)
-            if item["expected_sha256"] and cur_sha and str(item["expected_sha256"]) != cur_sha:
+            if item["expected_sha256"] and cur_sha and not id_matches(item["expected_sha256"], cur_sha):
                 return error(f"{path}: 文件在读取后已被修改（sha256 不匹配）", code="stale_file")
             lang = infer_language(path)
             unit = _indent_unit(code.splitlines())
@@ -864,10 +998,13 @@ def _run_patch(files, file_path, edits, rename_to, default_all, dry_run=False,
             row["renamed_to"] = _short_path(st["target"])
             row["renamed_to_path"] = st["target"]
         report.append(row)
+    # 多文件补丁同样带上结构化改动；重命名后的文件用目标路径，编辑器才能定位到新文件
+    changes = [change_entry(st["target"] or st["path"], st["before"], st["after"])
+               for st in staged]
 
     if dry_run:
         return ok({"action": "patch", "files": report, "files_changed": len(report),
-                   "dry_run": True})
+                   "changes": changes, "dry_run": True})
 
     written = []
     moved = []
@@ -895,4 +1032,6 @@ def _run_patch(files, file_path, edits, rename_to, default_all, dry_run=False,
             write_file(st["path"], st["before"], st["encoding"], st["newline"])
         return error(f"patch 落盘失败，已回滚 - {e}", code="io_error")
 
-    return ok({"action": "patch", "files": report, "files_changed": len(report)})
+    _index.mark_dirty()
+    return ok({"action": "patch", "files": report, "files_changed": len(report),
+               "changes": changes})

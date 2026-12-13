@@ -351,6 +351,55 @@ class ScriptEditorTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(self._read(path), "x = 2\n")
 
+    def test_changes_carried_for_edit(self):
+        """编辑器（ACP）靠 result.changes 打开真实文件 diff，写成功必须带上。"""
+        path = self._write("a.py", "x = 1\n")
+        result = script_editor(action="edit", path=path,
+                               edits=[{"old_code": "x = 1", "new_code": "x = 2"}])
+        self.assertEqual(result["status"], "ok", result)
+        changes = result["result"]["changes"]
+        self.assertEqual(len(changes), 1, changes)
+        c = changes[0]
+        self.assertEqual(c["path"], os.path.abspath(path))
+        self.assertIn("x = 1", c["old_text"])
+        self.assertIn("x = 2", c["new_text"])
+        self.assertNotIn("truncated", c)
+
+    def test_changes_on_create_and_delete(self):
+        path = os.path.join(self.tmp.name, "new.py")
+        created = script_editor(action="create", path=path, new_code="y = 1\n")
+        self.assertEqual(created["status"], "ok", created)
+        self.assertEqual(created["result"]["changes"][0]["old_text"], "")
+        self.assertIn("y = 1", created["result"]["changes"][0]["new_text"])
+
+        deleted = script_editor(action="delete", path=path, force=True)
+        self.assertEqual(deleted["status"], "ok", deleted)
+        self.assertIn("y = 1", deleted["result"]["changes"][0]["old_text"])
+        self.assertEqual(deleted["result"]["changes"][0]["new_text"], "")
+
+    def test_changes_truncated_for_big_file(self):
+        """超过单侧上限要截断并标 truncated：截断后的 old/new 不是完整文件了"""
+        from edit._edits import CHANGE_TEXT_LIMIT
+        path = self._write("big.txt", "x" * (CHANGE_TEXT_LIMIT + 10) + "\nTARGET = 1\n")
+        result = script_editor(action="edit", path=path,
+                               old_code="TARGET = 1", new_code="TARGET = 2")
+        self.assertEqual(result["status"], "ok", result)
+        c = result["result"]["changes"][0]
+        self.assertTrue(c["truncated"])
+        self.assertLessEqual(len(c["new_text"].encode("utf-8")), CHANGE_TEXT_LIMIT)
+        self.assertNotIn("TARGET = 2", c["new_text"])     # 尾部被切掉了
+
+    def test_changes_per_file_for_patch(self):
+        a = self._write("a.py", "x = 1\n")
+        b = self._write("b.py", "y = 2\n")
+        result = script_editor(action="edit", files=[
+            {"path": a, "edits": [{"old_code": "x = 1", "new_code": "x = 3"}]},
+            {"path": b, "edits": [{"old_code": "y = 2", "new_code": "y = 4"}]},
+        ])
+        self.assertEqual(result["status"], "ok", result)
+        paths = sorted(c["path"] for c in result["result"]["changes"])
+        self.assertEqual(paths, sorted([os.path.abspath(a), os.path.abspath(b)]))
+
     def test_hidden_params_still_accepted(self):
         path = self._write("a.py", "x = 1\n")
         result = run({"action": "read", "path": path, "limit": 10})

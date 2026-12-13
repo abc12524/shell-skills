@@ -16,9 +16,41 @@ except ImportError:  # shell-tool：使用 core.tools.envelope
     from core.tools.envelope import ok, error
 
 from ._text import (_join_lines, _make_diff, _new_lines, _short_path, _split_lines,
-                    _symlink_guard, file_sha256, write_file)
+                    _symlink_guard, file_id, file_sha256, write_file)
 
 from ._symbols import SymbolRange, validate_source
+
+
+# 编辑器（ACP 客户端）画 diff 需要改动前后的全文，这里给单段文本设上限：
+# 一次编辑大文件时前后两份全文会成倍放大结果体积，既撑大模型上下文，也会让
+# session/update 帧变得巨大。超限按字节截断到 UTF-8 边界，并标记 truncated。
+CHANGE_TEXT_LIMIT = 64 * 1024
+
+
+def _clip_change_text(text):
+    raw = (text or "").encode("utf-8", "surrogatepass")
+    if len(raw) <= CHANGE_TEXT_LIMIT:
+        return text or "", False
+    return raw[:CHANGE_TEXT_LIMIT].decode("utf-8", "ignore"), True
+
+
+def change_entry(file_path, before, after):
+    """构造 ACP diff 内容块所需的单文件改动：path + old_text + new_text。"""
+    old, old_cut = _clip_change_text(before)
+    new, new_cut = _clip_change_text(after)
+    item = {"path": os.path.abspath(file_path), "old_text": old, "new_text": new}
+    if old_cut or new_cut:
+        item["truncated"] = True
+    return item
+
+
+def _mark_dirty():
+    """写入成功后标记索引过期；缓存/索引不可用时静默跳过。"""
+    try:
+        from ._index import mark_dirty
+        mark_dirty()
+    except Exception:
+        pass
 
 
 def _auto_indent(new_code: str, indent: str) -> str:
@@ -197,7 +229,7 @@ def _closest_lines(code: str, old_code: str, top: int = 3):
     return out
 
 
-_NOT_FOUND_MSG = "old_code 未找到（已按精确、忽略缩进、忽略标点三级匹配）"
+_NOT_FOUND_MSG = "old_code 未找到（已按精确、忽略缩进、忽略标点、忽略空白四级匹配）"
 
 # 标点归一表：只统一「书写风格」类差异（引号/反引号/路径斜杠）
 _NORM_TRANS = str.maketrans({"'": '"', "`": '"', "\\": "/"})
@@ -216,6 +248,11 @@ def _line_key(line: str, level: str) -> str:
     text = re.sub(r"\s+", " ", text.translate(_NORM_TRANS))
     text = _TRAILING_SEMI_RE.sub("", text)
     return _PUNCT_SPACE_RE.sub(r"\1", text)
+
+
+def _tokens_of(text: str):
+    """把源码切成 token 序列（标识符/数字/单个符号），用于忽略空白的匹配。"""
+    return re.findall(r"[A-Za-z_]\w*|\d+(?:\.\d+)?|[^\s\w]", text)
 
 
 def _fuzzy_hits(lines: List[str], old_code: str):
@@ -244,6 +281,20 @@ def _fuzzy_hits(lines: List[str], old_code: str):
                 last = i + n - 1
         if hits:
             return level, hits
+    # 第四级：token 序列相同即可（容忍一行拆两行、换行/空白/缩进任意变化），
+    # 但不忽略运算符与标识符差异，避免 `x + 2` 误配 `x * 2`。
+    want_tokens = _tokens_of("\n".join(want))
+    best = {}
+    for height in {n, n + 1, n + 2}:
+        if height < 1 or height > len(lines):
+            continue
+        for i in range(len(lines) - height + 1):
+            if _tokens_of("\n".join(lines[i:i + height])) == want_tokens:
+                # 同一行起点只保留最短窗口，避免尾随空行造成重复命中
+                if i not in best or height < best[i][1]:
+                    best[i] = (i, height)
+    if best:
+        return "tokens", [(i, i + h - 1) for i, (_, h) in sorted(best.items())]
     if n < 2:                                   # 单行不做相似度漂移，误命中面太大
         return None, []
     want_text = "\n".join(want)
@@ -261,10 +312,10 @@ def _fuzzy_hits(lines: List[str], old_code: str):
     return "shifted", [(i, i + n - 1) for _, i in near[:20]]
 
 
-def _multi_msg_lines(hits, level: str) -> str:
+def _multi_msg_lines(hits, level: str = "") -> str:
     rows = ", ".join(str(i + 1) for i, _ in hits[:20])
     why = {"stripped": "忽略缩进", "normalized": "忽略标点",
-           "shifted": "相似度漂移"}.get(level, "模糊")
+           "tokens": "忽略空白/换行", "shifted": "相似度漂移"}.get(level, "模糊")
     return (f"old_code 匹配到 {len(hits)} 处（行 {rows}，{why}），无法确定目标；"
             f"请加长片段，或设 replace_all=true 全部替换")
 
@@ -549,18 +600,22 @@ def _finish(file_path, encoding, newline, action, count, count_key, new_src,
         payload["diff"] = text
         if truncated:
             payload["diff_truncated"] = True
+        # 结构化改动：ACP 层据此在 tool_call_update 里发 diff 内容块，
+        # 终端模式只把它当普通结果的一部分，不受影响。
+        payload["changes"] = [change_entry(file_path, before, new_src)]
     if extra:
         payload.update(extra)
     if dry_run:
         payload["dry_run"] = True
         if not verified:
             payload["verified"] = False
-        payload["file_id"] = file_sha256(file_path)
+        payload["file_id"] = file_id(file_path)
         return ok(payload)
     werr = write_file(file_path, new_src, encoding, newline)
     if werr:
         return error(werr, code="io_error")
-    payload["file_id"] = file_sha256(file_path)
+    payload["file_id"] = file_id(file_path)
+    _mark_dirty()
     return ok(payload)
 
 
@@ -580,7 +635,8 @@ def _create_file(file_path, new_code, dry_run=False):
     need_dir = bool(parent) and not os.path.isdir(parent)
     payload = {"action": "create", "file": _short_path(file_path),
                "path": os.path.abspath(file_path),
-               "lines": len(text.splitlines()), "bytes": len(text.encode("utf-8"))}
+               "lines": len(text.splitlines()), "bytes": len(text.encode("utf-8")),
+               "changes": [change_entry(file_path, "", text)]}
     if dry_run:
         payload["dry_run"] = True
         return ok(payload)
@@ -593,7 +649,8 @@ def _create_file(file_path, new_code, dry_run=False):
     werr = write_file(file_path, text, "utf-8", "\n")
     if werr:
         return error(werr, code="io_error")
-    payload["file_id"] = file_sha256(file_path)
+    payload["file_id"] = file_id(file_path)
+    _mark_dirty()
     return ok(payload)
 
 
@@ -604,7 +661,8 @@ def _delete_file(file_path, before, dry_run=False, diff_context=None):
         return error(link_err, code="is_symlink")
     payload = {"action": "delete", "file": _short_path(file_path),
                "path": os.path.abspath(file_path),
-               "deleted_file": True, "lines": [len(before.splitlines()), 0]}
+               "deleted_file": True, "lines": [len(before.splitlines()), 0],
+               "changes": [change_entry(file_path, before, "")]}
     text, truncated, _ = _make_diff(before, "", diff_context)
     payload["diff"] = text
     if truncated:
@@ -616,14 +674,19 @@ def _delete_file(file_path, before, dry_run=False, diff_context=None):
         os.remove(file_path)
     except OSError as e:
         return error(f"删除失败 - {e}", code="io_error")
+    _mark_dirty()
     return ok(payload)
 
 
 def _hint_msg(code: str, old_code: str) -> str:
-    """old_code 未命中时附最接近的行窗口（文本形式，兼容两端 error 信封）"""
+    """old_code 未命中时附最接近的行窗口（带行号与原文，便于直接复制命中）。"""
     cands = _closest_lines(code, old_code)
     if not cands:
         return ""
     rows = "  ".join(f"L{c['lines']}({c['ratio']:.2f})「{(c['text'].splitlines() or [''])[0][:80]}」"
                      for c in cands)
-    return f"；最接近 -> {rows}"
+    best = cands[0]
+    span = best["text"].splitlines()[:8]
+    start = int(str(best["lines"]).split("-")[0])
+    numbered = "\n".join(f"  {start + i}: {line}" for i, line in enumerate(span))
+    return f"；最接近 -> {rows}\n最佳匹配（可直接作为 old_code）:\n{numbered}"

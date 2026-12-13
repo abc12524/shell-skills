@@ -6,7 +6,7 @@
 import difflib
 import re
 
-from typing import List
+from typing import List, Optional
 
 try:  # android-agent / kelivo-agent：技能目录部署了 _envelope.py
     from _envelope import ok, error
@@ -15,7 +15,8 @@ except ImportError:  # shell-tool：使用 core.tools.envelope
 
 from ._text import _num_width, _numbered
 
-from ._symbols import MAX_CANDIDATES, ParseResult, SymbolRange, _is_plain, _normalize_language, build_skeleton, get_parser
+from . import _cache
+from ._symbols import MAX_CANDIDATES, ParseResult, SymbolRange, _is_plain, _normalize_language, build_skeleton, get_parser, render_skeleton
 
 
 def _resolve_symbols(parsed: ParseResult, symbol, pattern):
@@ -66,7 +67,8 @@ def _symbol_list(names: List[SymbolRange]) -> str:
     return ", ".join(shown) + tail
 
 
-def _emit_symbols(code: str, selected: List[SymbolRange], limit: int, src: dict):
+def _emit_symbols(code: str, selected: List[SymbolRange], limit: int, src: dict,
+                  warning: Optional[str] = None):
     """输出符号体（带绝对行号），超限截断并给出可直接复用的 next 参数"""
     lines = code.splitlines()
     out: List[str] = []
@@ -90,6 +92,8 @@ def _emit_symbols(code: str, selected: List[SymbolRange], limit: int, src: dict)
         out.append(_numbered(lines, s.start, s.end))
         shown += span
     payload = {"action": "read", "mode": "symbol", "result": "\n".join(out)}
+    if warning:
+        payload["warning"] = warning
     if truncated:
         payload["truncated"] = True
         payload["next"] = nxt
@@ -153,9 +157,14 @@ def _emit_range(code: str, start: int, end: int, limit: int, src: dict, note: st
 
 
 def _parse_or_fail(code: str, language: str):
+    key = _normalize_language(language) or language
+    cached = _cache.get(code, key)
+    if cached is not None:
+        return cached, None
     try:
         parsed = get_parser(code, language).parse()
         parsed.language = _normalize_language(language) or parsed.language
+        _cache.put(code, key, parsed)
         return parsed, None
     except SyntaxError as e:
         return None, error(f"解析失败 - {e}", code="parse_failed")
@@ -183,7 +192,8 @@ def _read(code, language, symbol, pattern, start_line, end_line, limit, src, wit
             if parsed is not None:
                 selected, serr = _resolve_symbols(parsed, symbol, pattern)
                 if selected:
-                    return _emit_symbols(code, selected, limit, src)
+                    warn = "；".join(parsed.warnings) if parsed.warnings else None
+                    return _emit_symbols(code, selected, limit, src, warning=warn)
                 if pattern and not symbol:      # 符号名未命中 → 回退按行 grep
                     return _emit_matches(code, None, pattern, limit, src,
                                          note="pattern 未匹配到符号名，已按行检索")
@@ -205,10 +215,17 @@ def _read(code, language, symbol, pattern, start_line, end_line, limit, src, wit
     if plain:
         return _emit_range(code, 1, total, limit, src, note=plain_note)
     try:
-        text, truncated, next_start = build_skeleton(code, language, limit, with_calls)
+        parsed, perr = _parse_or_fail(code, language)
+        if perr:
+            return perr
+        if parsed is None:
+            return error("解析失败", code="parse_failed")
+        text, truncated, next_start = render_skeleton(parsed, limit, with_calls)
     except Exception as e:
         return _emit_range(code, 1, total, limit, src, note=f"结构解析失败（{e}），已按纯文本返回")
     payload = {"action": "read", "mode": "outline", "result": text}
+    if parsed.warnings:
+        payload["warning"] = "；".join(parsed.warnings)
     if truncated:
         payload["truncated"] = True
         payload["next"] = {"action": "outline", "start_line": next_start}
