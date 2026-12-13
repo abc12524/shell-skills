@@ -400,6 +400,51 @@ class ScriptEditorTests(unittest.TestCase):
         paths = sorted(c["path"] for c in result["result"]["changes"])
         self.assertEqual(paths, sorted([os.path.abspath(a), os.path.abspath(b)]))
 
+    def test_deferred_write_hands_content_back(self):
+        """ACP 模式下不落盘，把新内容交回 st 走 fs/write_text_file（编辑器里才看得到改动）。"""
+        path = self._write("a.py", "x = 1\n")
+        os.environ["EDIT_DEFER_WRITE"] = "1"
+        try:
+            result = script_editor(action="edit", path=path,
+                                   edits=[{"old_code": "x = 1", "new_code": "x = 2"}])
+        finally:
+            os.environ.pop("EDIT_DEFER_WRITE", None)
+        self.assertEqual(result["status"], "ok", result)
+        body = result["result"]
+        self.assertEqual(self._read(path), "x = 1\n")          # 磁盘还没动
+        self.assertEqual(len(body["deferred"]), 1, body)
+        self.assertEqual(body["deferred"][0]["path"], os.path.abspath(path))
+        self.assertEqual(body["deferred"][0]["text"], "x = 2\n")
+        # file_id 得按「将要写出」的内容算，否则下一次编辑会自判 file changed
+        import hashlib
+        self.assertEqual(body["file_id"],
+                         hashlib.sha256(b"x = 2\n").hexdigest()[:12])
+
+    def test_deferred_write_skipped_for_crlf(self):
+        """CRLF 文件不交给客户端：客户端的保存策略会把行尾改掉。"""
+        path = self._write("c.txt", "l1\r\nl2\r\n")
+        os.environ["EDIT_DEFER_WRITE"] = "1"
+        try:
+            result = script_editor(action="edit", path=path,
+                                   old_code="l2", new_code="l3")
+        finally:
+            os.environ.pop("EDIT_DEFER_WRITE", None)
+        self.assertEqual(result["status"], "ok", result)
+        self.assertNotIn("deferred", result["result"])
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"l1\r\nl3\r\n")
+
+    def test_deferred_write_for_create(self):
+        path = os.path.join(self.tmp.name, "new.py")
+        os.environ["EDIT_DEFER_WRITE"] = "1"
+        try:
+            result = script_editor(action="create", path=path, new_code="z = 1\n")
+        finally:
+            os.environ.pop("EDIT_DEFER_WRITE", None)
+        self.assertEqual(result["status"], "ok", result)
+        self.assertFalse(os.path.exists(path))                  # 交给客户端建
+        self.assertEqual(result["result"]["deferred"][0]["text"], "z = 1\n")
+
     def test_hidden_params_still_accepted(self):
         path = self._write("a.py", "x = 1\n")
         result = run({"action": "read", "path": path, "limit": 10})

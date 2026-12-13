@@ -4,6 +4,7 @@
 """
 
 import difflib
+import hashlib
 from math import gcd
 import os
 import re
@@ -16,7 +17,7 @@ except ImportError:  # shell-tool：使用 core.tools.envelope
     from core.tools.envelope import ok, error
 
 from ._text import (_join_lines, _make_diff, _new_lines, _short_path, _split_lines,
-                    _symlink_guard, file_id, file_sha256, write_file)
+                    _symlink_guard, file_id, file_sha256, short_id, write_file)
 
 from ._symbols import SymbolRange, validate_source
 
@@ -42,6 +43,30 @@ def change_entry(file_path, before, after):
     if old_cut or new_cut:
         item["truncated"] = True
     return item
+
+
+# ACP 模式下由客户端落盘：Zed 收到 fs/write_text_file 会把内容 diff 进真实缓冲区再
+# 存盘，编辑器里才看得到这次编辑、才能 Keep/Reject。只在「写出去的字节完全等价」
+# 时放行——非 UTF-8、CRLF 这类文件仍旧自己写，免得客户端的保存策略改掉编码或行尾。
+DEFER_WRITE_MAX = 2 * 1024 * 1024
+
+
+def _defer_allowed(encoding, newline, text):
+    if os.environ.get("EDIT_DEFER_WRITE", "") in ("", "0", "false", "no"):
+        return False
+    if (encoding or "utf-8").replace("_", "-").lower() not in ("utf-8", "utf8"):
+        return False
+    if newline not in (None, "", "\n"):
+        return False
+    if text is None:
+        return False
+    return len(text.encode("utf-8", "surrogatepass")) <= DEFER_WRITE_MAX
+
+
+def _text_file_id(text):
+    """客户端还没落盘时，file_id 要按「将要写出的字节」算（与 write_file 的归一保持一致）。"""
+    data = (text or "").replace("\r\n", "\n").replace("\r", "\n").encode("utf-8", "surrogatepass")
+    return short_id(hashlib.sha256(data).hexdigest())
 
 
 def _mark_dirty():
@@ -611,10 +636,15 @@ def _finish(file_path, encoding, newline, action, count, count_key, new_src,
             payload["verified"] = False
         payload["file_id"] = file_id(file_path)
         return ok(payload)
-    werr = write_file(file_path, new_src, encoding, newline)
-    if werr:
-        return error(werr, code="io_error")
-    payload["file_id"] = file_id(file_path)
+    defer = _defer_allowed(encoding, newline, new_src)
+    if not defer:
+        werr = write_file(file_path, new_src, encoding, newline)
+        if werr:
+            return error(werr, code="io_error")
+    payload["file_id"] = _text_file_id(new_src) if defer else file_id(file_path)
+    if defer:
+        # 交给 ACP 客户端写：st 收到后发 fs/write_text_file，写不动会自己兜底落盘
+        payload["deferred"] = [{"path": os.path.abspath(file_path), "text": new_src}]
     _mark_dirty()
     return ok(payload)
 
@@ -646,10 +676,14 @@ def _create_file(file_path, new_code, dry_run=False):
         except OSError as e:
             return error(f"创建目录失败 - {e}", code="io_error")
         payload["dir_created"] = parent
-    werr = write_file(file_path, text, "utf-8", "\n")
-    if werr:
-        return error(werr, code="io_error")
-    payload["file_id"] = file_id(file_path)
+    defer = _defer_allowed("utf-8", "\n", text)
+    if not defer:
+        werr = write_file(file_path, text, "utf-8", "\n")
+        if werr:
+            return error(werr, code="io_error")
+    payload["file_id"] = _text_file_id(text) if defer else file_id(file_path)
+    if defer:
+        payload["deferred"] = [{"path": os.path.abspath(file_path), "text": text}]
     _mark_dirty()
     return ok(payload)
 
