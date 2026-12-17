@@ -195,6 +195,16 @@
       "config": ["TENOR_API_KEY", "TENOR_API_BASE"]
     },
     {
+      "name": "gitea_push",
+      "description": "把本地文件/目录推送到 Gitea 仓库（可指定路径与仓库，仓库不存在可自动新建；仅 Android，无 git 命令，靠 dulwich）",
+      "platform": ["android"],
+      "path": "gitea_push",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": ["dulwich"],
+      "config": ["base", "repo", "branch", "user", "password", "token", "private"]
+    },
+    {
       "name": "home_assistant",
       "description": "Home Assistant 智能家居控制：实体状态查询 / 服务调用（开关灯、设温度）/ 历史与日志 / 模板渲染",
       "platform": ["linux", "windows", "android", "ios"],
@@ -413,6 +423,16 @@
       "version": "1.2.2",
       "requires": [],
       "config": []
+    },
+    {
+      "name": "shell_llm",
+      "description": "直连 shell-tool HTTP SSE 接口向 LLM 提问，结果与 shell-tool-c st -j 同形",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "shell_llm",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": ["url", "token"]
     },
     {
       "name": "skill_config",

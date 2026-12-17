@@ -32,6 +32,7 @@ shell-skills/
 ├── exif/               图片 EXIF 工具（读取 / 移除 GPS / 移除全部 / 写入 / 备注）
 ├── ftp/                FTP/FTPS 文件传输（ftplib，兼容 vsftpd：上传 / 下载 / 删除 / 列表）
 ├── gif_search/         Tenor GIF 搜索 / 热门 / 下载（纯标准库，需要 TENOR_API_KEY）
+├── gitea_push/         把本地文件/目录推送到 Gitea 仓库（可指定路径与仓库，仓库不存在可自动新建；仅 Android）
 ├── home_assistant/     Home Assistant 智能家居（实体状态 / 服务调用 / 历史日志 / 模板渲染）
 ├── huawei_switch/      华为 VRP 设备常驻会话客户端（视图切换 / port 状态 / Y/N 需显式应答；仅 Linux）
 ├── kisssub/            kiss-sub（爱恋动漫）RSS 搜索：关键词 / 字幕组 → 种子地址与详情页，可按简繁 / 关键词过滤
@@ -54,6 +55,7 @@ shell-skills/
 ├── s1/                 Stage1st 论坛浏览（版块 / 帖子 / 回复 / 登录）
 ├── sculta/             Sculta 3D 建模说明书：Sculta-Pipe 语言参考 / 图元·布尔·特征·材质 / 6 个验证配方 / 排错（内置 sculta_README.md）
 ├── sensor/             Android 传感器读取（列出传感器名 / 按名称读实时值；仅 Android）
+├── shell_llm/          向 shell-tool HTTP API 服务端提问（SSE 聚合，输出与 st -j 同形 JSON）
 ├── skill_config/       技能配置助手：传技能名返回待配键，用户给值后写回 config.json 并回显文件全文
 ├── skill_guide/        如何编写 skill：规范、要求与示例（内置 skill_README.md）
 ├── slides/             HTML 演示文稿方法论：布局模式、HTML 模板、文案公式、叙事策略

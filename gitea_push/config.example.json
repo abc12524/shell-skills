@@ -1,0 +1,9 @@
+{
+  "base": "http://127.0.0.1:3000",
+  "repo": "your-org/your-repo",
+  "branch": "main",
+  "user": "<gitea 用户名>",
+  "password": "<gitea 密码>",
+  "token": "<可选：Gitea 访问令牌，填了就优先用 token>",
+  "private": true
+}
