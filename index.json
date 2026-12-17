@@ -5,6 +5,26 @@
   "platforms": ["linux", "windows", "macos", "android", "ios"],
   "skills": [
     {
+      "name": "agent_desktop",
+      "description": "桌面 GUI 自动化（agent-desktop CLI）：快照/查找/点击/输入/按键/窗口/应用/通知/截图；二进制需自备",
+      "platform": ["windows", "linux", "macos"],
+      "path": "agent_desktop",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
+      "name": "airtable",
+      "description": "Airtable REST API：元数据 + records CRUD/upsert/批量（纯标准库）",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "airtable",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": ["AIRTABLE_API_KEY", "AIRTABLE_TOKEN", "AIRTABLE_BASE_ID"]
+    },
+    {
       "name": "aria2",
       "description": "aria2 下载管理：新建 / 列表（Markdown）/ 详情 / 暂停 / 继续 / 删除",
       "platform": ["linux", "windows", "android", "ios"],
@@ -45,6 +65,26 @@
       "config": ["BAIDU_QIANFAN_KEY"]
     },
     {
+      "name": "banner_design",
+      "description": "Banner 尺寸与风格方法论：各平台规格矩阵、多版艺术方向、交付清单",
+      "platform": ["linux", "windows", "macos", "android", "ios"],
+      "path": "banner_design",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
+      "name": "brand",
+      "description": "品牌规范（语气 / 视觉 / 消息 / 配色 / Logo / 审批）：11 篇分篇读取 + 品牌上下文脚本",
+      "platform": ["linux", "windows", "macos", "android", "ios"],
+      "path": "brand",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
       "name": "codegraph",
       "description": "代码图谱检索：符号搜索 / 调用方与被调方 / 影响面 / 任务上下文 / 文件结构 / 建索引",
       "platform": ["linux", "windows"],
@@ -63,6 +103,26 @@
       "version": "1.0.0",
       "requires": ["requests"],
       "config": ["DEEPSEEK_SEARCH_KEY", "DEEPSEEK_SEARCH_BASE_URL"]
+    },
+    {
+      "name": "design",
+      "description": "设计数据与指南总入口：logo / CIP / 图标 / banner 规格检索、指南分篇读取、复用上游生成脚本",
+      "platform": ["linux", "windows", "macos", "android", "ios"],
+      "path": "design",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
+      "name": "design_system",
+      "description": "设计令牌与幻灯片数据：三层 token 生成/校验/嵌入 + 幻灯片策略·布局·配色·字体·图表检索",
+      "platform": ["linux", "windows", "macos", "android", "ios"],
+      "path": "design_system",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
     },
     {
       "name": "doubao_search",
@@ -95,6 +155,16 @@
       "config": []
     },
     {
+      "name": "edit",
+      "description": "脚本/代码增删改查（CRUD）+ 结构骨架 + 多文件补丁/符号重命名/语法块，统一 path/edits 参数（改代码首选）",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "edit",
+      "entry": "skill.py",
+      "version": "1.9.0",
+      "requires": [],
+      "config": []
+    },
+    {
       "name": "exif",
       "description": "图片 EXIF 工具（piexif）：读取信息 / 移除 GPS / 移除全部 EXIF / 写入信息 / 添加用户备注",
       "platform": ["linux", "windows", "android", "ios"],
@@ -113,6 +183,16 @@
       "version": "1.0.0",
       "requires": [],
       "config": ["FTP_HOST", "FTP_PORT", "FTP_USERNAME", "FTP_PASSWORD", "FTP_SECURE", "FTP_ENCODING"]
+    },
+    {
+      "name": "gif_search",
+      "description": "Tenor GIF 搜索 / 热门 / 下载（纯标准库，需要 TENOR_API_KEY）",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "gif_search",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": ["TENOR_API_KEY", "TENOR_API_BASE"]
     },
     {
       "name": "home_assistant",
@@ -135,6 +215,26 @@
       "config": ["HUAWEI_SWITCH_HOST", "HUAWEI_SWITCH_USER", "HUAWEI_SWITCH_PASS", "HUAWEI_SWITCH_NAME", "HUAWEI_SWITCH_HOME", "HUAWEI_SWITCH_KEEPALIVE"]
     },
     {
+      "name": "kisssub",
+      "description": "kiss-sub（爱恋动漫）RSS 搜索：关键词 / 字幕组 → 种子地址与详情页，可按简繁 / 关键词过滤",
+      "platform": ["linux", "windows", "macos", "android", "ios"],
+      "path": "kisssub",
+      "entry": "skill.py",
+      "version": "1.3.0",
+      "requires": [],
+      "config": ["KISSSUB_BASE"]
+    },
+    {
+      "name": "linear",
+      "description": "Linear 团队/工单/项目读写（列表、详情、创建、更新、评论）",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "linear",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": ["LINEAR_API_KEY", "LINEAR_API_URL"]
+    },
+    {
       "name": "llm_balance",
       "description": "大模型平台余额查询（火山引擎 / 智谱 BigModel / DeepSeek）",
       "platform": ["linux", "windows", "android", "ios"],
@@ -153,6 +253,16 @@
       "version": "1.0.0",
       "requires": [],
       "config": ["MAIL_PROVIDER", "MAIL_USER", "MAIL_PASS", "MAIL_CA_BUNDLE"]
+    },
+    {
+      "name": "maps",
+      "description": "地名转坐标/坐标转地址/附近 POI/路线距离与导航/时区/区域检索（OSM 免费数据）",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "maps",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
     },
     {
       "name": "mysql",
@@ -185,6 +295,16 @@
       "config": []
     },
     {
+      "name": "notion",
+      "description": "Notion REST 读写：搜索 / 页面 / 数据库查询 / blocks 追加",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "notion",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": ["NOTION_API_KEY", "NOTION_TOKEN", "NOTION_VERSION"]
+    },
+    {
       "name": "objstore",
       "description": "对象存储（S3 兼容）：上传 / 下载 / 删除 / 列表 / 复制 / 元数据 / bucket / 文件夹 / 预签名",
       "platform": ["linux", "windows", "android", "ios"],
@@ -193,6 +313,16 @@
       "version": "1.0.0",
       "requires": ["requests"],
       "config": ["S3_ENDPOINT_URL", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_REGION"]
+    },
+    {
+      "name": "obsidian",
+      "description": "Obsidian 笔记库操作：列表 / 读取 / 搜索 / 新建 / 追加 / 替换 / 反向链接",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "obsidian",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": ["OBSIDIAN_VAULT_PATH"]
     },
     {
       "name": "ov",
@@ -219,6 +349,16 @@
       "description": "PNG 工具：draw 画图 / encode / decode（零依赖；Pillow 抗锯齿/文字仅桌面，移动端不可用）",
       "platform": ["linux", "windows", "android", "ios"],
       "path": "pngenc",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
+      "name": "polymarket",
+      "description": "Polymarket 预测市场数据：搜索/热门/市场/事件/价格/盘口/历史/成交",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "polymarket",
       "entry": "skill.py",
       "version": "1.0.0",
       "requires": [],
@@ -253,16 +393,6 @@
       "version": "1.1.0",
       "requires": ["requests"],
       "config": ["S1_HOST", "S1_USERNAME", "S1_PASSWORD", "S1_COOKIE_FILE"]
-    },
-    {
-      "name": "edit",
-      "description": "脚本/代码增删改查（CRUD）+ 结构骨架 + 多文件补丁/符号重命名/语法块，统一 path/edits 参数（改代码首选）",
-      "platform": ["linux", "windows", "android", "ios"],
-      "path": "edit",
-      "entry": "skill.py",
-      "version": "1.9.0",
-      "requires": [],
-      "config": []
     },
     {
       "name": "sculta",
@@ -305,6 +435,16 @@
       "config": []
     },
     {
+      "name": "slides",
+      "description": "HTML 演示文稿方法论：布局模式、HTML 模板、文案公式、叙事策略",
+      "platform": ["linux", "windows", "macos", "android", "ios"],
+      "path": "slides",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
       "name": "smb",
       "description": "SMB/CIFS 文件传输（smbprotocol）：文件/文件夹上传、下载、删除、列表",
       "platform": ["linux", "windows"],
@@ -335,6 +475,16 @@
       "config": []
     },
     {
+      "name": "syshealth",
+      "description": "多主机系统健康巡检：并行采集 CPU/内存/磁盘/端口/服务（只读）",
+      "platform": ["linux", "windows", "macos"],
+      "path": "syshealth",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
       "name": "timestamp",
       "description": "时间戳转换（当前时间 / 时间戳转日期 / 日期转时间戳，支持时区与自定义格式）",
       "platform": ["linux", "windows", "android", "ios"],
@@ -355,16 +505,6 @@
       "config": []
     },
     {
-      "name": "transmission",
-      "description": "Transmission 下载管理：新建 / 列表（Markdown）/ 详情 / 暂停 / 继续 / 删除（可连同文件）",
-      "platform": ["linux", "windows", "android", "ios"],
-      "path": "transmission",
-      "entry": "skill.py",
-      "version": "1.0.0",
-      "requires": ["requests"],
-      "config": ["TR_URL", "TR_HOST", "TR_PORT", "TR_USERNAME", "TR_PASSWORD"]
-    },
-    {
       "name": "tplink_ptz",
       "description": "TP-Link 摄像头 PTZ 云台控制（列表 / 状态 / 方向转动 / 定位 / 预置点；多摄像头配置在 config.json）",
       "platform": ["linux", "windows", "android", "ios"],
@@ -373,6 +513,16 @@
       "version": "2.0.0",
       "requires": ["requests"],
       "config": ["timeout", "default_speed", "default_duration", "default_camera", "cameras"]
+    },
+    {
+      "name": "transmission",
+      "description": "Transmission 下载管理：新建 / 列表（Markdown）/ 详情 / 暂停 / 继续 / 删除（可连同文件）",
+      "platform": ["linux", "windows", "android", "ios"],
+      "path": "transmission",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": ["requests"],
+      "config": ["TR_URL", "TR_HOST", "TR_PORT", "TR_USERNAME", "TR_PASSWORD"]
     },
     {
       "name": "tts",
@@ -385,12 +535,32 @@
       "config": []
     },
     {
+      "name": "ui_styling",
+      "description": "shadcn/ui + Tailwind 规范与配置生成：7 篇规范、tailwind.config、组件安装（需 node/npx）",
+      "platform": ["linux", "windows", "macos", "android", "ios"],
+      "path": "ui_styling",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
       "name": "weather",
       "description": "wttr.in 天气查询（默认武汉）：Markdown 日报 / 一行摘要 / 结构化 JSON，可落盘",
       "platform": ["linux", "windows", "android", "ios"],
       "path": "weather",
       "entry": "skill.py",
       "version": "1.1.0",
+      "requires": [],
+      "config": []
+    },
+    {
+      "name": "web_guidance",
+      "description": "现代 Web 最佳实践检索（本地 210 篇指南，离线）：dialog/popover、表格、暗色模式等",
+      "platform": ["linux", "windows", "macos", "android", "ios"],
+      "path": "web_guidance",
+      "entry": "skill.py",
+      "version": "1.0.0",
       "requires": [],
       "config": []
     },

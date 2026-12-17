@@ -13,29 +13,42 @@
 shell-skills/
 ├── index.json          # 根索引：技能名 + 说明（shell-tool 据此列出可选技能）
 ├── README.md
+├── agent_desktop/      桌面 GUI 自动化（agent-desktop CLI）：快照 / 查找 / 点击 / 输入 / 按键 / 窗口 / 应用 / 通知 / 截图（二进制需自备）
+├── airtable/           Airtable REST API：元数据 + records CRUD/upsert/批量（纯标准库）
 ├── aria2/              aria2 下载管理（新建 / 列表 / 详情 / 暂停 / 继续 / 删除）
 ├── at/                 定时任务管理（创建 / 查看 / 删除到点执行一次的命令）
 ├── audio_play/         音频播放（Linux/Windows/macOS）：列出输出设备 / 指定设备播放，启动即返回
 ├── baidu_search/       百度搜索 / 百科查询
+├── banner_design/      Banner 尺寸与风格方法论：各平台规格矩阵、多版艺术方向、交付清单
+├── brand/              品牌规范（语气 / 视觉 / 消息 / 配色 / Logo / 审批）：11 篇分篇读取 + 品牌上下文脚本
 ├── codegraph/          代码图谱检索（codegraph CLI：符号 / 调用关系 / 影响面 / 任务上下文 / 建索引）
 ├── deepseek_search/    DeepSeek 网页搜索 / 抓取（官方自研搜索引擎）
+├── design/             设计数据与指南总入口：logo / CIP / 图标 / banner 规格检索、指南分篇读取、复用上游生成脚本
+├── design_system/      设计令牌与幻灯片数据：三层 token 生成/校验/嵌入 + 幻灯片策略·布局·配色·字体·图表检索
 ├── doubao_search/      Feedcoop 豆包搜索 API（web_search / global_search）
 ├── douyin_down/        抖音分享链接解析与下载（短链 / 作品信息 / 画质选择 / 视频·图集）
 ├── dustls/             磁盘占用分析（dust 纯数据输出，LLM 友好）
 ├── edit/               脚本/代码增删改查 + 结构骨架 + 多文件补丁/符号重命名/语法块（path/edits 统一）
 ├── exif/               图片 EXIF 工具（读取 / 移除 GPS / 移除全部 / 写入 / 备注）
 ├── ftp/                FTP/FTPS 文件传输（ftplib，兼容 vsftpd：上传 / 下载 / 删除 / 列表）
+├── gif_search/         Tenor GIF 搜索 / 热门 / 下载（纯标准库，需要 TENOR_API_KEY）
 ├── home_assistant/     Home Assistant 智能家居（实体状态 / 服务调用 / 历史日志 / 模板渲染）
 ├── huawei_switch/      华为 VRP 设备常驻会话客户端（视图切换 / port 状态 / Y/N 需显式应答；仅 Linux）
+├── kisssub/            kiss-sub（爱恋动漫）RSS 搜索：关键词 / 字幕组 → 种子地址与详情页，可按简繁 / 关键词过滤
+├── linear/             Linear 团队/工单/项目读写（列表、详情、创建、更新、评论）
 ├── llm_balance/        大模型平台余额查询（火山引擎 / 智谱 BigModel / DeepSeek）
 ├── mail/               多邮箱通用工具（列收件箱 / 读邮件 / 发邮件 / 查未读）
+├── maps/               地名转坐标/坐标转地址/附近 POI/路线距离与导航/时区/区域检索（OSM 免费数据）
 ├── mysql/              MySQL 客户端（多主机）：只读查询 / 写操作 / 库表结构 / 状态诊断
 ├── nga/                NGA 论坛浏览（版块查询 / 帖子 / 回复 / 搜索 / 登录）
 ├── nohup_run/          后台跑命令（nohup 式，Linux/macOS/Windows）：提交即返回任务 id，可查列表 / 状态 / 时长 / 日志 / 终止
+├── notion/             Notion REST 读写：搜索 / 页面 / 数据库查询 / blocks 追加
 ├── objstore/           对象存储（S3 兼容）：上传 / 下载 / 删除 / 列表 / 复制 / 预签名
+├── obsidian/           Obsidian 笔记库操作：列表 / 读取 / 搜索 / 新建 / 追加 / 替换 / 反向链接
 ├── ov/                 OpenViking 外置记忆统一入口（搜索 / 写入 / 读取 / 遗忘）
 ├── phone_thermal/      手机各部位温度（按温度降序，仅 Android）
 ├── pngenc/             PNG 工具：draw / encode / decode（Pillow 抗锯齿/文字仅桌面，移动端不可用）
+├── polymarket/         Polymarket 预测市场数据：搜索/热门/市场/事件/价格/盘口/历史/成交
 ├── qbittorrent/        qBittorrent 下载管理（新建 / 列表 / 详情 / 暂停 / 继续 / 删除）
 ├── rtk_web/            rtk-web 文本压缩（HTTP 服务）：命令输出 / 文本 / 文件 → 精简文本 + 节省统计
 ├── s1/                 Stage1st 论坛浏览（版块 / 帖子 / 回复 / 登录）
@@ -43,15 +56,19 @@ shell-skills/
 ├── sensor/             Android 传感器读取（列出传感器名 / 按名称读实时值；仅 Android）
 ├── skill_config/       技能配置助手：传技能名返回待配键，用户给值后写回 config.json 并回显文件全文
 ├── skill_guide/        如何编写 skill：规范、要求与示例（内置 skill_README.md）
+├── slides/             HTML 演示文稿方法论：布局模式、HTML 模板、文案公式、叙事策略
 ├── smb/                SMB/CIFS 文件传输（smbprotocol：上传 / 下载 / 删除 / 列表）
 ├── ssh/                SSH 远程执行与 SCP 文件传输（paramiko：设备别名多机 / 批量执行 / 上传 / 下载 / 主机公钥管理）
 ├── storage_audit/      手机存储审计（分区容量 / 大文件 / 目录与类型排行 / 回收站清理）
+├── syshealth/          多主机系统健康巡检：并行采集 CPU/内存/磁盘/端口/服务（只读）
 ├── timestamp/          时间戳转换（当前时间 / 时间戳↔日期，支持时区与格式）
 ├── token_count/        DeepSeek V4 token 计数（直接文本 / 文件路径，纯 Python 零依赖）
-├── transmission/       Transmission 下载管理（新建 / 列表 / 详情 / 暂停 / 继续 / 删除）
 ├── tplink_ptz/         TP-Link 摄像头 PTZ 云台控制
+├── transmission/       Transmission 下载管理（新建 / 列表 / 详情 / 暂停 / 继续 / 删除）
 ├── tts/                Edge TTS 语音合成（文字转 MP3，支持音色 / 语速 / 音量 / 音调）
+├── ui_styling/         shadcn/ui + Tailwind 规范与配置生成：7 篇规范、tailwind.config、组件安装（需 node/npx）
 ├── weather/            wttr.in 天气查询（默认武汉）
+├── web_guidance/       现代 Web 最佳实践检索（本地 210 篇指南，离线）：dialog/popover、表格、暗色模式等
 └── witr/               witr（Why Is This Running）命令速查：进程 / 端口 / PID / 文件 / 容器溯源（纯文档，不执行命令）
 ```
 
