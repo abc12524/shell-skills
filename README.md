@@ -15,6 +15,7 @@ shell-skills/
 ├── README.md
 ├── agent_desktop/      桌面 GUI 自动化（agent-desktop CLI）：快照 / 查找 / 点击 / 输入 / 按键 / 窗口 / 应用 / 通知 / 截图（二进制需自备）
 ├── airtable/           Airtable REST API：元数据 + records CRUD/upsert/批量（纯标准库）
+├── argus/              本机 Argus 只读查询（仅安装了 Argus 的 Windows）：实时总览 / 进程 / 服务 / 启动项 + 历史指标序列 / 高负载事件 / 时刻快照
 ├── aria2/              aria2 下载管理（新建 / 列表 / 详情 / 暂停 / 继续 / 删除）
 ├── at/                 定时任务管理（创建 / 查看 / 删除到点执行一次的命令）
 ├── audio_play/         音频播放（Linux/Windows/macOS）：列出输出设备 / 指定设备播放，启动即返回

@@ -25,6 +25,16 @@
       "config": ["AIRTABLE_API_KEY", "AIRTABLE_TOKEN", "AIRTABLE_BASE_ID"]
     },
     {
+      "name": "argus",
+      "description": "本机 Argus 任务管理器只读查询（仅安装了 Argus 的 Windows）：实时总览 / 进程 / 服务 / 启动项 + 历史指标序列 / 高负载事件 / 时刻快照",
+      "platform": ["windows"],
+      "path": "argus",
+      "entry": "skill.py",
+      "version": "1.0.0",
+      "requires": [],
+      "config": []
+    },
+    {
       "name": "aria2",
       "description": "aria2 下载管理：新建 / 列表（Markdown）/ 详情 / 暂停 / 继续 / 删除",
       "platform": ["linux", "windows", "android", "ios"],
